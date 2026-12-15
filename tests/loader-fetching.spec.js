@@ -149,7 +149,7 @@ test('template cache expiry deletes the request key', async ({ page }) => {
             templateUrl,
             new Response('<div>stale</div>', {
                 headers: {
-                    'acl__fetched-at__': '1',
+                    acl__fetched_at__: '1',
                     'content-type': 'text/html',
                 },
             }),
@@ -165,7 +165,7 @@ test('template cache expiry deletes the request key', async ({ page }) => {
         await window.Loader.loadTemplate(templateUrl, {
             cacheTemplates: true,
             _templateCacheKey: cacheName,
-            _templateCacheExpire: 1,
+            templateCacheTtl: 1,
         });
 
         Cache.prototype.delete = originalDelete;
@@ -850,7 +850,9 @@ test('zero-sized runtime cache still awaits external dependencies', async ({ pag
         type: 'module',
         content: `
         import Loader from '${baseUrl}/src/index.js';
-        import { scriptLoadCache, styleLoadPromiseCache } from '${baseUrl}/src/runtime/caches.js';
+        import { getContext } from '${baseUrl}/src/runtime/context.js';
+        import { createRuntimeCaches } from '${baseUrl}/src/runtime/caches.js';
+        const { scriptLoadCache, styleLoadPromiseCache } = getContext().caches ||= createRuntimeCaches();
         Loader.config({ autoStart: false, executeScripts: true, sanitize: false, runtimeCacheMax: 0 });
         await Loader.start();
         await Loader.define('uncached-deps-card', '${baseUrl}/templates/simple.html', {

@@ -1,3 +1,4 @@
+import { browserPackageEntries } from './browser-entries.mjs';
 import { watch } from 'node:fs';
 import { readFile, readdir, realpath, stat } from 'node:fs/promises';
 import { createServer } from 'node:http';
@@ -5,7 +6,7 @@ import { createRequire } from 'node:module';
 import { dirname, extname, isAbsolute, relative, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createMinifiedJavaScriptReader } from './javascript-minifier.mjs';
-import { requireOptionalDependency } from './optional-dependency.mjs';
+import { loadOptionalDependency } from './optional-dependency.mjs';
 
 const packageRoot = resolve(dirname(fileURLToPath(import.meta.url)), '..'),
     distributionRoot = resolve(packageRoot, 'dist'),
@@ -20,7 +21,6 @@ const packageRoot = resolve(dirname(fileURLToPath(import.meta.url)), '..'),
     inlineRevisionLimit = 32,
     ignoredDirectories = new Set(['.git', 'node_modules']),
     require = createRequire(import.meta.url);
-let parseDocument = null;
 
 // Prefer the repository's pinned alias and retain peer resolution for installed consumers
 let alpineBrowserPath = null;
@@ -60,21 +60,12 @@ const contentTypes = {
 };
 
 // Expose package entry points through development-only import map URLs
-const packageImports = {
-    'alpine-component-loader': `${modulePrefix}index.js`,
-    'alpine-component-loader/core': `${modulePrefix}core.js`,
-    'alpine-component-loader/auto': `${modulePrefix}auto.js`,
-    'alpine-component-loader/dev': `${modulePrefix}dev.js`,
-    'alpine-component-loader/debugger': `${modulePrefix}debugger.js`,
-    'alpine-component-loader/a11y': `${modulePrefix}a11y.js`,
-    'alpine-component-loader/a11y-scanner': `${modulePrefix}a11y-scanner.js`,
-    'alpine-component-loader/offline': `${modulePrefix}offline.js`,
-    'alpine-component-loader/observability-exporters': `${modulePrefix}observability-exporters.js`,
-    'alpine-component-loader/polyfills': `${modulePrefix}polyfills.js`,
-    'alpine-component-loader/testing': `${modulePrefix}testing.js`,
-    'alpine-component-loader/testing/playwright': `${modulePrefix}testing-playwright.js`,
-    'alpine-component-loader/testing/vitest': `${modulePrefix}testing-vitest.js`,
-};
+const packageImports = Object.fromEntries(
+    browserPackageEntries(require('../package.json'), {
+        first: ['.', 'core'],
+        last: ['offline', 'observability-exporters', 'polyfills', 'testing'],
+    }).map(([specifier, file]) => [specifier, modulePrefix + file]),
+);
 
 // Derive every package entry from an explicit readable or minified startup mapping
 const resolvePackageImports = (existingImports = {}) => {
@@ -130,14 +121,14 @@ const isContained = (root, candidate) => candidate === root || candidate.startsW
 const encodePath = (value) => `/${value.split(sep).filter(Boolean).map(encodeURIComponent).join('/')}`;
 
 // Parse uniquely identified inline templates while preserving the exact surrounding page source
-export const inspectInlineTemplates = (source) => {
+export const inspectInlineTemplates = async (source) => {
     const errors = [],
         templates = new Map(),
         contentRanges = [];
     let documentNode;
     // Guard parse5 because malformed editor output must trigger an ordinary page reload
     try {
-        parseDocument ||= requireOptionalDependency(require, 'parse5', 'inline-template HMR').parse;
+        const { parse: parseDocument } = await loadOptionalDependency('parse5', 'inline-template HMR');
         documentNode = parseDocument(String(source), {
             sourceCodeLocationInfo: true,
             onParseError: (error) => errors.push(error),
@@ -223,9 +214,11 @@ export const inspectInlineTemplates = (source) => {
 };
 
 // Classify page edits conservatively so only content-only template changes become HMR updates
-export const diffInlineTemplates = (previousSource, nextSource) => {
-    const previous = inspectInlineTemplates(previousSource),
-        next = inspectInlineTemplates(nextSource);
+export const diffInlineTemplates = async (previousSource, nextSource) => {
+    const [previous, next] = await Promise.all([
+        inspectInlineTemplates(previousSource),
+        inspectInlineTemplates(nextSource),
+    ]);
     if (previous.errors.length || next.errors.length || previous.outside !== next.outside)
         return {
             mode: 'reload',
@@ -790,17 +783,16 @@ const validateProject = async ({ root, index }) => {
     };
 };
 
-// Create embeddable HMR routes and watching for servers that own their HTML response pipeline
-export const createACLDevHMR = async ({
-    root = process.cwd(),
-    pageSources = [],
-    watchFiles = true,
-    watchDebounce = 75,
-    watchPollInterval = 5000,
-    onFileChange = null,
-} = {}) => {
-    const projectRoot = await realpath(resolve(root));
-    if (!(await stat(projectRoot)).isDirectory()) throw new TypeError(`HMR root is not a directory: ${root}`);
+// Own snapshots, revision history and event streams for exactly one server
+const createHMRSession = async ({
+    projectRoot,
+    primaryIndex = null,
+    pageSources,
+    watchFiles,
+    watchDebounce,
+    watchPollInterval,
+    onFileChange,
+}) => {
     const clients = new Set(),
         pageSnapshots = new Map(),
         inlineRevisions = new Map(),
@@ -809,14 +801,18 @@ export const createACLDevHMR = async ({
         watcher = null,
         closed = false;
 
+    // Save the exact source read by the serving path before HTML injection
+    const rememberPage = (path, source, value) =>
+        pageSnapshots.set(path, {
+            source,
+            value,
+        });
+
     // Register one private page source and its public browser identity
     const registerPageSource = async (file, source = '/') => {
         const path = resolve(projectRoot, file);
         if (!isContained(projectRoot, path)) throw new TypeError(`HMR page source must be inside ${projectRoot}.`);
-        pageSnapshots.set(path, {
-            source,
-            value: await readFile(path, 'utf8'),
-        });
+        rememberPage(path, source, await readFile(path, 'utf8'));
         return path;
     };
 
@@ -868,25 +864,24 @@ export const createACLDevHMR = async ({
                 nextSource = await readFile(resolvedFile, 'utf8');
             } catch {
                 pageSnapshots.delete(resolvedFile);
-                await onFileChange?.(resolvedFile, {
-                    classification,
-                    source: pageSnapshot.source,
-                });
+                if (onFileChange)
+                    await onFileChange(resolvedFile, {
+                        classification,
+                        source: pageSnapshot.source,
+                    });
                 return broadcast({
                     source: pageSnapshot.source,
                     type: 'acl:page-reload',
                 });
             }
-            const change = diffInlineTemplates(pageSnapshot.value, nextSource);
-            pageSnapshots.set(resolvedFile, {
-                source: pageSnapshot.source,
-                value: nextSource,
-            });
+            const change = await diffInlineTemplates(pageSnapshot.value, nextSource);
+            rememberPage(resolvedFile, pageSnapshot.source, nextSource);
             classification = change.mode;
-            await onFileChange?.(resolvedFile, {
-                classification,
-                source: pageSnapshot.source,
-            });
+            if (onFileChange)
+                await onFileChange(resolvedFile, {
+                    classification,
+                    source: pageSnapshot.source,
+                });
             if (change.mode === 'none') return null;
             if (change.mode === 'inline') {
                 const revision = ++inlineRevision,
@@ -920,11 +915,13 @@ export const createACLDevHMR = async ({
                 type: 'acl:page-reload',
             });
         }
-        if (extname(resolvedFile).toLowerCase() === '.html') classification = 'template';
-        await onFileChange?.(resolvedFile, {
-            classification,
-            source,
-        });
+        if (resolvedFile !== primaryIndex && extname(resolvedFile).toLowerCase() === '.html')
+            classification = 'template';
+        if (onFileChange)
+            await onFileChange(resolvedFile, {
+                classification,
+                source,
+            });
         return broadcast(
             classification === 'template'
                 ? {
@@ -945,10 +942,8 @@ export const createACLDevHMR = async ({
         ),
     );
 
-    // Serve one request belonging to the internal HMR namespace
-    const handleRequest = async (request, response) => {
-        const url = new URL(request.url || '/', 'http://localhost');
-        if (!url.pathname.startsWith(hmrPrefix)) return false;
+    // Both serving modes accept the same event and read-only revision requests
+    const handleUpdateRequest = (url, request, response) => {
         if (url.pathname === eventPath) {
             if (request.method !== 'GET') {
                 response.setHeader('allow', 'GET');
@@ -992,6 +987,96 @@ export const createACLDevHMR = async ({
             );
             return true;
         }
+        return false;
+    };
+
+    if (watchFiles)
+        watcher = await createRecursiveWatcher({
+            root: projectRoot,
+            onChange: (file) => {
+                // Publish watched changes without blocking the native callback
+                void broadcastChange(file).catch((error) => {
+                    console.warn(
+                        `[ACL ${primaryIndex ? 'Serve' : 'HMR'}] Could not classify ${file}: ${error.message}`,
+                    );
+                    broadcast({
+                        source: encodePath(relative(projectRoot, file)),
+                        type: 'acl:page-reload',
+                    });
+                });
+            },
+            debounce: watchDebounce,
+            pollInterval: watchPollInterval,
+        });
+
+    const keepalive = setInterval(() => {
+        // Keep active event streams visible to intermediaries
+        // Process each connected response
+        for (const response of clients) {
+            if (response.destroyed || response.writableEnded) removeClient(response);
+            else {
+                // Guard the keepalive operation against runtime failures
+                try {
+                    response.write(': keepalive\n\n');
+                } catch {
+                    removeClient(response);
+                }
+            }
+        }
+    }, 15_000);
+    keepalive.unref?.();
+
+    return {
+        broadcast,
+        broadcastChange,
+        handleUpdateRequest,
+        rememberPage,
+        minifiedFiles,
+        registerPageSource,
+        get clients() {
+            return clients.size;
+        },
+        close() {
+            if (closed) return;
+            closed = true;
+            clearInterval(keepalive);
+            watcher?.close();
+            watcher = null;
+            // End every active event stream
+            for (const response of clients) response.end();
+            clients.clear();
+            inlineRevisions.clear();
+            pageSnapshots.clear();
+            minifiedFiles.clear();
+        },
+    };
+};
+
+// Create embeddable HMR routes and watching for servers that own their HTML response pipeline
+export const createACLDevHMR = async ({
+    root = process.cwd(),
+    pageSources = [],
+    watchFiles = true,
+    watchDebounce = 75,
+    watchPollInterval = 5000,
+    onFileChange = null,
+} = {}) => {
+    const projectRoot = await realpath(resolve(root));
+    if (!(await stat(projectRoot)).isDirectory()) throw new TypeError(`HMR root is not a directory: ${root}`);
+    const session = await createHMRSession({
+        projectRoot,
+        pageSources,
+        watchFiles,
+        watchDebounce,
+        watchPollInterval,
+        onFileChange,
+    });
+
+    // Serve one request belonging to the internal HMR namespace
+    const handleRequest = async (request, response) => {
+        const url = new URL(request.url || '/', 'http://localhost');
+        if (!url.pathname.startsWith(hmrPrefix)) return false;
+        if (session.handleUpdateRequest(url, request, response)) return true;
         if (url.pathname === clientPath) {
             send(
                 request,
@@ -1023,7 +1108,7 @@ export const createACLDevHMR = async ({
                 send(request, response, result.status, result.status === 403 ? 'Forbidden' : 'Not found');
                 return true;
             }
-            const body = result.minify ? await minifiedFiles.read(result.path) : await readFile(result.path);
+            const body = result.minify ? await session.minifiedFiles.read(result.path) : await readFile(result.path);
             send(
                 request,
                 response,
@@ -1037,62 +1122,16 @@ export const createACLDevHMR = async ({
         return true;
     };
 
-    if (watchFiles)
-        watcher = await createRecursiveWatcher({
-            root: projectRoot,
-            onChange: (file) => {
-                // Publish watched changes without blocking the native callback
-                void broadcastChange(file).catch((error) => {
-                    console.warn(`[ACL HMR] Could not classify ${file}: ${error.message}`);
-                    broadcast({
-                        source: encodePath(relative(projectRoot, file)),
-                        type: 'acl:page-reload',
-                    });
-                });
-            },
-            debounce: watchDebounce,
-            pollInterval: watchPollInterval,
-        });
-
-    const keepalive = setInterval(() => {
-        // Keep active event streams visible to intermediaries
-        // Process each connected response
-        for (const response of clients) {
-            if (response.destroyed || response.writableEnded) removeClient(response);
-            else {
-                // Guard the keepalive operation against runtime failures
-                try {
-                    response.write(': keepalive\n\n');
-                } catch {
-                    removeClient(response);
-                }
-            }
-        }
-    }, 15_000);
-    keepalive.unref?.();
-
     return {
-        broadcast,
-        broadcastChange,
+        broadcast: session.broadcast,
+        broadcastChange: session.broadcastChange,
         handleRequest,
         injectHTML: injectStandaloneHMRClient,
-        registerPageSource,
+        registerPageSource: session.registerPageSource,
         get clients() {
-            return clients.size;
+            return session.clients;
         },
-        close() {
-            if (closed) return;
-            closed = true;
-            clearInterval(keepalive);
-            watcher?.close();
-            watcher = null;
-            // End every active event stream
-            for (const response of clients) response.end();
-            clients.clear();
-            inlineRevisions.clear();
-            pageSnapshots.clear();
-            minifiedFiles.clear();
-        },
+        close: session.close,
     };
 };
 
@@ -1113,170 +1152,26 @@ export const startACLDevServer = async ({
             root,
             index,
         }),
-        clients = new Set(),
-        pageSnapshots = new Map(),
-        inlineRevisions = new Map(),
-        minifiedFiles = createMinifiedJavaScriptReader();
-    let watcher = null,
-        closePromise = null,
-        inlineRevision = 0;
-
-    pageSnapshots.set(project.indexPath, {
-        source: project.indexUrl,
-        value: await readFile(project.indexPath, 'utf8'),
-    });
-
-    // Track event-stream clients and translate file changes into browser messages
-    const removeClient = (response) => {
-            clients.delete(response);
-        },
-        // Send one event frame to every live stream and discard broken clients
-        broadcast = (message) => {
-            const frame = `data: ${JSON.stringify(message)}\n\n`;
-            // Process each response
-            for (const response of clients) {
-                if (response.destroyed || response.writableEnded) {
-                    removeClient(response);
-                    continue;
-                }
-                // Guard the broadcast operation against runtime failures
-                try {
-                    response.write(frame);
-                } catch {
-                    removeClient(response);
-                }
-            }
-            return {
-                clients: clients.size,
-                message,
-            };
-        },
-        // Choose inline replacement external-template replacement or full reload for a changed path
-        broadcastChange = async (file) => {
-            const relativePath = relative(project.root, file);
-            if (
-                !relativePath ||
-                relativePath.startsWith('..') ||
-                isIgnoredPath({
-                    root: project.root,
-                    file,
-                })
-            )
-                return null;
-            const resolvedFile = resolve(file),
-                source = encodePath(relativePath),
-                pageSnapshot = pageSnapshots.get(resolvedFile);
-            if (pageSnapshot) {
-                let nextSource;
-                // A missing or unreadable page can only recover through normal navigation
-                try {
-                    nextSource = await readFile(resolvedFile, 'utf8');
-                } catch {
-                    pageSnapshots.delete(resolvedFile);
-                    return broadcast({
-                        type: 'acl:page-reload',
-                        source: pageSnapshot.source,
-                    });
-                }
-                const change = diffInlineTemplates(pageSnapshot.value, nextSource);
-                pageSnapshots.set(resolvedFile, {
-                    source: pageSnapshot.source,
-                    value: nextSource,
-                });
-                if (change.mode === 'none') return null;
-                if (change.mode === 'inline') {
-                    const revision = ++inlineRevision,
-                        url = `${inlineTemplatePrefix}${revision}`,
-                        payload = {
-                            revision,
-                            source: pageSnapshot.source,
-                            templates: change.templates,
-                        };
-                    inlineRevisions.set(revision, payload);
-                    // Retain only the newest bounded revision records
-                    while (inlineRevisions.size > inlineRevisionLimit)
-                        inlineRevisions.delete(inlineRevisions.keys().next().value);
-                    return broadcast({
-                        fallback: true,
-                        revision,
-                        source: pageSnapshot.source,
-                        templates: change.templates.map(({ kind, name }) => ({
-                            kind,
-                            name,
-                        })),
-                        type: 'acl:inline-template-changed',
-                        url,
-                    });
-                }
-                return broadcast({
-                    type: 'acl:page-reload',
-                    source: pageSnapshot.source,
-                });
-            }
-            if (resolve(file) !== project.indexPath && extname(file).toLowerCase() === '.html')
-                return broadcast({
-                    type: 'acl:template-changed',
-                    source,
-                    fallback: true,
-                });
-            return broadcast({
-                type: 'acl:page-reload',
-                source,
-            });
-        };
+        session = await createHMRSession({
+            projectRoot: project.root,
+            primaryIndex: project.indexPath,
+            pageSources: [
+                {
+                    path: project.indexPath,
+                    source: project.indexUrl,
+                },
+            ],
+            watchFiles,
+            watchDebounce,
+            watchPollInterval,
+        });
+    let closePromise = null;
 
     // Route event streams package modules Alpine and contained project files
     const server = createServer((request, response) => {
         // Handle the HTTP request
         const url = new URL(request.url || '/', 'http://localhost');
-        // Establish a long-lived server-sent event connection for HMR messages
-        if (url.pathname === eventPath) {
-            if (request.method !== 'GET') {
-                response.setHeader('allow', 'GET');
-                send(request, response, 405, 'Method not allowed');
-                return;
-            }
-            response.writeHead(200, {
-                'cache-control': 'no-cache, no-transform',
-                connection: 'keep-alive',
-                'content-type': 'text/event-stream; charset=utf-8',
-                'x-accel-buffering': 'no',
-                'x-content-type-options': 'nosniff',
-            });
-            response.write(': connected\n\n');
-            clients.add(response);
-            // Remove the stream client when either side reports connection closure
-            const cleanup = () => removeClient(response);
-            request.once('close', cleanup);
-            response.once('close', cleanup);
-            return;
-        }
-        if (url.pathname.startsWith(inlineTemplatePrefix)) {
-            if (request.method !== 'GET' && request.method !== 'HEAD') {
-                response.setHeader('allow', 'GET, HEAD');
-                send(request, response, 405, 'Method not allowed');
-                return;
-            }
-            const revisionText = url.pathname.slice(inlineTemplatePrefix.length);
-            if (!/^\d+$/.test(revisionText) || !inlineRevisions.has(Number(revisionText))) {
-                send(request, response, 404, 'Inline template revision not found');
-                return;
-            }
-            send(
-                request,
-                response,
-                200,
-                JSON.stringify(inlineRevisions.get(Number(revisionText))),
-                contentTypes['.json'],
-            );
-            return;
-        }
-        // Restrict ordinary static requests to safe read-only methods
-        if (request.method !== 'GET' && request.method !== 'HEAD') {
-            response.setHeader('allow', 'GET, HEAD');
-            send(request, response, 405, 'Method not allowed');
-            return;
-        }
+        if (session.handleUpdateRequest(url, request, response)) return;
         // Serve the generated browser connection client from memory
         if (url.pathname === clientPath) {
             send(request, response, 200, bootstrapSource, contentTypes['.js']);
@@ -1305,14 +1200,14 @@ export const startACLDevServer = async ({
         const serveResolvedFile = async ({ path, minify = false }, inject = false) => {
             // Guard the serve resolved file operation against runtime failures
             try {
-                let body = minify ? await minifiedFiles.read(path) : await readFile(path);
+                let body = minify ? await session.minifiedFiles.read(path) : await readFile(path);
                 if (inject) {
                     const source = body.toString('utf8');
-                    pageSnapshots.set(path, {
-                        source:
-                            path === project.indexPath ? project.indexUrl : encodePath(relative(project.root, path)),
-                        value: source,
-                    });
+                    session.rememberPage(
+                        path,
+                        path === project.indexPath ? project.indexUrl : encodePath(relative(project.root, path)),
+                        source,
+                    );
                     body = Buffer.from(injectHMRBootstrap(source));
                 }
                 send(
@@ -1404,39 +1299,6 @@ export const startACLDevServer = async ({
         if (socket.writable) socket.end('HTTP/1.1 400 Bad Request\r\nConnection: close\r\n\r\n');
     });
 
-    if (watchFiles)
-        watcher = await createRecursiveWatcher({
-            root: project.root,
-            onChange: (file) => {
-                void broadcastChange(file).catch((error) => {
-                    console.warn(`[ACL Serve] Could not classify ${file}: ${error.message}`);
-                    broadcast({
-                        source: encodePath(relative(project.root, file)),
-                        type: 'acl:page-reload',
-                    });
-                });
-            },
-            debounce: watchDebounce,
-            pollInterval: watchPollInterval,
-        });
-
-    // Keep event streams active through intermediaries and prune disconnected clients
-    const keepalive = setInterval(() => {
-        // Run the scheduled interval task
-        for (const response of clients) {
-            if (response.destroyed || response.writableEnded) removeClient(response);
-            else {
-                // Guard the keepalive operation against runtime failures
-                try {
-                    response.write(': keepalive\n\n');
-                } catch {
-                    removeClient(response);
-                }
-            }
-        }
-    }, 15_000);
-    keepalive.unref?.();
-
     // Await either the first successful listen event or startup error
     try {
         await new Promise((resolvePromise, rejectPromise) => {
@@ -1455,8 +1317,7 @@ export const startACLDevServer = async ({
             server.listen(listenPort, host.trim());
         });
     } catch (error) {
-        clearInterval(keepalive);
-        watcher?.close();
+        session.close();
         throw error;
     }
 
@@ -1470,26 +1331,18 @@ export const startACLDevServer = async ({
         root: project.root,
         indexPath: project.indexPath,
         indexUrl: project.indexUrl,
-        broadcast,
-        broadcastChange,
+        broadcast: session.broadcast,
+        broadcastChange: session.broadcastChange,
         // Report the number of currently connected event-stream clients
         get clients() {
-            return clients.size;
+            return session.clients;
         },
         // Close timers watchers streams and the HTTP listener through one shared promise
         close() {
             if (closePromise) return closePromise;
             closePromise = new Promise((resolvePromise) => {
-                // Settle the asynchronous operation
-                clearInterval(keepalive);
-                watcher?.close();
-                watcher = null;
-                // Process each response
-                for (const response of clients) response.end();
-                clients.clear();
-                inlineRevisions.clear();
-                pageSnapshots.clear();
-                minifiedFiles.clear();
+                // Stop live streams before waiting for the listener to close
+                session.close();
                 server.close(
                     // Finish server shutdown
                     () => resolvePromise(),
@@ -1500,11 +1353,3 @@ export const startACLDevServer = async ({
         },
     };
 };
-
-export const ACL_HMR_PATHS = Object.freeze({
-    alpine: alpinePath,
-    client: clientPath,
-    events: eventPath,
-    modules: modulePrefix,
-    templates: inlineTemplatePrefix,
-});

@@ -351,6 +351,7 @@ test('persistence configuration activates only the persistence capability module
     const paths = requestedPathnames(loaderServer);
     expect(paths).toContain('/dist/runtime/component/persistence-controller.min.js');
     expect(paths).toContain('/dist/runtime/persistence.min.js');
+    expect(paths).not.toContain('/dist/runtime/data-options.min.js');
     expect(paths).not.toContain('/dist/runtime/component/asset-controller.min.js');
     expect(paths).not.toContain('/dist/runtime/assets.min.js');
     expect(paths).not.toContain('/dist/runtime/component/data-controller.min.js');

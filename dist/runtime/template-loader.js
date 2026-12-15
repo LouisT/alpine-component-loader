@@ -2,8 +2,7 @@
 // Copyright (c) LouisT
 // Licensed under the MIT license in the repository root
 
-const moduleSuffix = new URL(import.meta.url).pathname.endsWith('.min.js') ? '.min.js' : '.js', importLocalModule = (specifier)=>import(/* @vite-ignore */ specifier.replace(/\.js$/, moduleSuffix)), [{ ACLLoadError }, { getTemplateLoadKey }, { setBoundedMapEntry, validateOptions }, { createRuntimeCaches }] = await Promise.all([
-    importLocalModule('./errors.js'),
+const moduleSuffix = new URL(import.meta.url).pathname.endsWith('.min.js') ? '.min.js' : '.js', importLocalModule = (specifier)=>import(/* @vite-ignore */ specifier.replace(/\.js$/, moduleSuffix)), [{ getTemplateLoadKey }, { setBoundedMapEntry }, { createRuntimeCaches }] = await Promise.all([
     importLocalModule('./values.js'),
     importLocalModule('./config.js'),
     importLocalModule('./caches.js')
@@ -12,33 +11,13 @@ const moduleSuffix = new URL(import.meta.url).pathname.endsWith('.min.js') ? '.m
 export const createTemplateLoader = (AlpineComponentLoader)=>{
     const maps = AlpineComponentLoader._context.caches ||= createRuntimeCaches(), { templateLoadCache, templateLoadMetaCache } = maps;
     let templateRequestsModule, templateRequests;
-    // Resolve the owning context template maps without another implementation import
-    const loadTemplateMaps = async ()=>maps, // Activate shared template helpers through the owning loader
-    loadRuntimeModule = (specifier)=>AlpineComponentLoader._loadModule(specifier), // Activate the persistent backend only for cache-enabled requests
+    // Activate shared template helpers through the owning loader
+    const loadRuntimeModule = (specifier)=>AlpineComponentLoader._loadModule(specifier), // Activate the persistent backend only for cache-enabled requests
     loadTemplateCacheRuntime = ()=>AlpineComponentLoader._loadTemplateCacheModule();
     class Templates {
-        static async loadTemplate(source, settings = AlpineComponentLoader.globalConfig, options = {}) {
-            // Resolve fetch sanitize and cache one component template
-            const effectiveSettings = settings === AlpineComponentLoader.globalConfig ? AlpineComponentLoader.globalConfig : {
-                ...AlpineComponentLoader.globalConfig,
-                ...settings || {}
-            };
-            validateOptions(effectiveSettings);
-            if (options.signal?.aborted) throw new ACLLoadError('Template loading was canceled', {
-                code: 'ACL_LOAD_CANCELED',
-                phase: 'template',
-                cause: options.signal.reason
-            });
-            // Resolve direct template inputs before using the network
-            if (source instanceof HTMLTemplateElement) {
-                return source.content;
-            } else if (typeof source === 'string' && source.startsWith('#')) {
-                const el = document.querySelector(source);
-                if (!el) return Promise.reject(new Error(`Template ID "${source}" not found`));
-                if (!(el instanceof HTMLTemplateElement)) return Promise.reject(new Error(`ID "${source}" is not a <template>`));
-                return el.content;
-            }
-            await loadTemplateMaps();
+        static async loadTemplate(source, effectiveSettings, options) {
+            // Let same-turn invalidations settle before capturing the request generation
+            await Promise.resolve();
             const loadKey = getTemplateLoadKey(source, effectiveSettings), cacheGeneration = AlpineComponentLoader._context.templateGeneration;
             templateRequestsModule ||= await loadRuntimeModule('./template-requests.js');
             templateRequests ||= AlpineComponentLoader._context.templateRequests ||= templateRequestsModule.createTemplateRequests(templateLoadCache, // Resolve this operation and preserve independent ownership
@@ -47,10 +26,10 @@ export const createTemplateLoader = (AlpineComponentLoader)=>{
                 // Deduplicate the complete cache strategy transaction under one in-flight promise
                 // Decide whether this request can use the browser Cache API
                 const strategy = effectiveSettings.templateCacheStrategy || 'cache-first', useCache = effectiveSettings.cacheTemplates && strategy !== 'no-store' && 'caches' in window, cacheTtl = Number(effectiveSettings.templateCacheTtl ?? effectiveSettings._templateCacheExpire);
-                let _cache, cacheRequestKey = source, TEMPLATE_CACHE_HEADERS, createTemplateCacheResponse, invalidateTemplateCacheIndex, listTemplateCacheEntries, openTemplateCache, reconcileTemplateCacheEntries, touchTemplateCacheEntry, writeTemplateCacheEntry;
+                let _cache, cacheRequestKey = source, TEMPLATE_CACHE_HEADERS, templateFetchedAt, createTemplateCacheResponse, invalidateTemplateCacheIndex, listTemplateCacheEntries, openTemplateCache, reconcileTemplateCacheEntries, touchTemplateCacheEntry, writeTemplateCacheEntry;
                 if (useCache) {
                     const cacheRuntime = await loadTemplateCacheRuntime();
-                    ({ TEMPLATE_CACHE_HEADERS, createTemplateCacheResponse, invalidateTemplateCacheIndex, listTemplateCacheEntries, openTemplateCache, reconcileTemplateCacheEntries, touchTemplateCacheEntry, writeTemplateCacheEntry } = cacheRuntime);
+                    ({ TEMPLATE_CACHE_HEADERS, templateFetchedAt, createTemplateCacheResponse, invalidateTemplateCacheIndex, listTemplateCacheEntries, openTemplateCache, reconcileTemplateCacheEntries, touchTemplateCacheEntry, writeTemplateCacheEntry } = cacheRuntime);
                     cacheRequestKey = cacheRuntime.getTemplateCacheRequestKey(source, effectiveSettings.templateRevision);
                     // Guard the load template operation against runtime failures
                     try {
@@ -66,7 +45,7 @@ export const createTemplateLoader = (AlpineComponentLoader)=>{
                     try {
                         const match = await _cache.match(cacheRequestKey);
                         if (!match?.ok) return null;
-                        const fetchedAt = Number(match.headers.get(TEMPLATE_CACHE_HEADERS.fetchedAt) || match.headers.get('acl__fetched-at__')), storedTtl = match.headers.has(TEMPLATE_CACHE_HEADERS.ttl) ? Number(match.headers.get(TEMPLATE_CACHE_HEADERS.ttl)) : cacheTtl, isFresh = !Number.isNaN(fetchedAt) && Date.now() - fetchedAt < storedTtl;
+                        const fetchedAt = templateFetchedAt(match), storedTtl = match.headers.has(TEMPLATE_CACHE_HEADERS.ttl) ? Number(match.headers.get(TEMPLATE_CACHE_HEADERS.ttl)) : cacheTtl, isFresh = !Number.isNaN(fetchedAt) && Date.now() - fetchedAt < storedTtl;
                         if (!isFresh && !allowStale) {
                             await _cache.delete(cacheRequestKey);
                             invalidateTemplateCacheIndex(_cache);

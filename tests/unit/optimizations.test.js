@@ -7,13 +7,16 @@ import {
     readTemplateResponse,
 } from '../../src/runtime/template-requests.js';
 import { renderOrderedBatch } from '../../server/render-batch.mjs';
-import { generateModulePreloads } from '../../server/module-preloads.mjs';
+import {
+    generateModulePreloads,
+    selectRuntimeModules,
+    resolveRuntimeModuleRecords,
+} from '../../server/module-preloads.mjs';
 import { observeIntersection, subscribeEnvironment } from '../../src/runtime/environment.js';
 import { scheduleInitialization } from '../../src/runtime/initialization-scheduler.js';
 import { createSSRRenderer } from '../../server/ssr.mjs';
 import { generateModuleGraph, moduleClosure } from '../../server/module-graph.mjs';
-import { createDefaults, validateOptions } from '../../src/runtime/config.js';
-import { DEFAULT_DATA_OPTIONS } from '../../src/runtime/data-options.js';
+import { configurationPatch, createDefaults, validateOptions, DEFAULT_DATA_OPTIONS } from '../../src/runtime/config.js';
 import { parseCLIArguments, runCLI } from '../../bin/alpine-component-loader.mjs';
 import { mkdtemp, writeFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -200,7 +203,7 @@ test('embedded facade and runtime options preserve validation parity, nested iso
     const facade = await readFile(new URL('../../src/index.js', import.meta.url), 'utf8'),
         runtime = await readFile(new URL('../../src/runtime/config.js', import.meta.url), 'utf8'),
         region = facade.slice(facade.indexOf('// BEGIN GENERATED OPTIONS'), facade.indexOf('// END GENERATED OPTIONS')),
-        generated = runInNewContext(`${region}\n({ createDefaults, validateOptions });`),
+        generated = runInNewContext(`${region}\n({ configurationPatch, createDefaults, validateOptions });`),
         first = generated.createDefaults(),
         second = generated.createDefaults(),
         runtimeDefaults = createDefaults(DEFAULT_DATA_OPTIONS);
@@ -258,6 +261,16 @@ test('embedded facade and runtime options preserve validation parity, nested iso
             hooks: { mounted: callback },
             data: { parser: callback },
         };
+    // Nested groups inherit existing values, can be explicitly disabled, and keep callbacks by identity
+    for (const patch of [generated.configurationPatch, configurationPatch]) {
+        const current = { hooks: { mounted: callback } },
+            update = patch(current, { hooks: { destroyed: callback } });
+        assert.equal(update.hooks.mounted, callback);
+        assert.equal(update.hooks.destroyed, callback);
+        assert.equal(current.hooks.destroyed, undefined);
+        assert.equal(patch(current, { hooks: false }).hooks, false);
+        assert.equal(Object.hasOwn(patch(current, Object.create({ hooks: false })), 'hooks'), false);
+    }
     generated.validateOptions(settings);
     validateOptions(settings);
     assert.equal(settings.sanitize, callback);
@@ -393,6 +406,7 @@ test('module graph generation follows structural imports and rejects missing dep
     await writeFile(join(directory, 'optional.js'), 'export const value = 2;');
     await writeFile(join(directory, 'index.min.js'), "import './unexpected.min.js';");
     const graph = await generateModuleGraph(directory, 'test', {});
+    assert.deepEqual(graph.nodes['index.js'].instanceEdges, []);
     assert.deepEqual(Object.keys(graph.nodes).sort(), ['eager.js', 'index.js', 'optional.js']);
     assert.deepEqual(moduleClosure(graph, ['index.js']), ['eager.js', 'index.js']);
     assert.deepEqual(moduleClosure(graph, ['index.js'], true), ['eager.js', 'index.js', 'optional.js']);
@@ -980,4 +994,29 @@ test('relative core preload entries retain their public identity and shared depe
     assert.ok(hints.urls.includes('/core.min.js?acl-instance=relative'));
     assert.ok(!hints.urls.includes('/index.min.js?acl-instance=relative'));
     assert.ok(hints.urls.includes('/runtime/context.min.js'));
+});
+
+test('standalone module selection and record resolution agree with combined preload generation', async () => {
+    // Instance-bound and shared records must keep the same sorted public URLs
+    const options = {
+            manifest: {
+                version: 1,
+                components: { 'inline-card': '#inline' },
+            },
+            tags: ['inline-card'],
+            entryUrl: '/acl/core.min.js?acl-instance=demo',
+        },
+        paths = await selectRuntimeModules(options),
+        records = await resolveRuntimeModuleRecords(options.entryUrl, paths),
+        hints = await generateModulePreloads(options);
+    assert.deepEqual(
+        // Only the public entry may have an instance-specific URL
+        hints.urls.filter((url) => url.includes('acl-instance')),
+        [options.entryUrl],
+    );
+    assert.deepEqual(
+        // Compare the public URL sequence independently of the internal path metadata
+        records.map((record) => record.url),
+        hints.urls,
+    );
 });

@@ -1,24 +1,29 @@
 # Offline behavior
 
-The offline CLI generates a deterministic precache manifest and service worker from component dependencies and explicit
-assets. The `/offline` helper registers the worker and reports its state.
-
-Set `runtime.entryUrl` or `--runtime-entry` to the `index` or `core` URL your app imports. Include capabilities used by
-imperative code through `features`; declarative boundary and dynamic dependencies are inferred.
-
-Selecting the polyfill wrapper does not include upstream vendor files. Self-host them, pass their URLs to
-`loadPolyfills()`, and list them as assets. See [polyfills](polyfills.md).
+The CLI generates a precache list and a service worker. The browser installs the worker when your app calls
+`registerOfflineWorker()`. For a running demonstration, try the [offline example](../examples/offline/README.md).
 
 ## End-to-end quick start
 
-Generate the reusable component manifest first:
+Use the [installed CLI](../README.md#package-and-cli-installation) in a project with `components/`, `index.html`,
+`app.js`, `styles.css`, and a local copy of Alpine at `vendor/alpine.min.js`. This example serves these files under
+`/profile-app/` and ACL's full distribution at `/dist/`. The page should load that Alpine script and map
+`alpine-component-loader` to `/dist/index.min.js` and `alpine-component-loader/offline` to `/dist/offline.min.js`. Use
+HTTPS or localhost for the worker.
+
+### 1. Select the components
+
+Create and validate the component manifest. If it already exists, use
+[`manifest --update`](manifests-and-cli.md#generated-fields-and-authored-fields).
 
 ```bash
 npx alpine-component-loader manifest components --out acl-manifest.json
 npx alpine-component-loader validate acl-manifest.json
 ```
 
-Add a group that represents the offline entry point. Its dependencies are included automatically:
+Declare the `offline-profile` group in the [sidecar](manifests-and-cli.md#generated-fields-and-authored-fields) and
+update the manifest, or add the group to your authored manifest. Dependencies are included automatically. This
+simplified example omits generated revisions.
 
 ```json
 {
@@ -36,23 +41,12 @@ Add a group that represents the offline entry point. Its dependencies are includ
 }
 ```
 
-Generate the bundle:
+### 2. Choose a worker policy
 
-```bash
-npx alpine-component-loader offline acl-manifest.json \
-  --group offline-profile \
-  --asset index.html \
-  --asset app.js \
-  --asset styles.css \
-  --asset acl-manifest.json \
-  --config acl-offline.json \
-  --base-url /profile-app \
-  --out-dir public \
-  --namespace profile-app \
-  --force
-```
-
-Optional `--config acl-offline.json` enables declarative activation, navigation fallback, and bounded runtime routes:
+Save the following optional policy as `acl-offline.json`. It leaves updates waiting for approval, falls back to the
+shell on network failure for allowed navigations, and caches matching API responses. Remove `--config acl-offline.json`
+from the next step if you want the defaults. For editor validation, generate the optional schema with
+`npx alpine-component-loader schema --kind offline`.
 
 ```json
 {
@@ -76,21 +70,45 @@ Optional `--config acl-offline.json` enables declarative activation, navigation 
 }
 ```
 
-A navigation fallback must be a selected asset. Without one, the worker serves exact precache matches only. Runtime
-caches enforce entry limits and retry quota failures after trimming.
+The navigation fallback must be a selected asset. Without a policy, activation defaults to `immediate` and the worker
+serves exact precache matches. Runtime routes are opt-in.
 
-The output directory receives:
+### 3. Generate and deploy the worker
+
+Use the same entry URL your application imports. This example includes the manifest and offline helpers for the
+[registration code below](#register-the-worker). **`--force` permits replacing the two output files.** Omit it on the
+first run, or use `--dry-run --json` to preview the bundle.
+
+```bash
+npx alpine-component-loader offline acl-manifest.json \
+  --group offline-profile \
+  --asset index.html \
+  --asset app.js \
+  --asset styles.css \
+  --asset vendor/alpine.min.js \
+  --runtime-entry /dist/index.min.js \
+  --runtime-feature manifest --runtime-feature offline \
+  --asset acl-manifest.json \
+  --config acl-offline.json \
+  --base-url /profile-app \
+  --out-dir public \
+  --namespace profile-app
+```
+
+Look for both generated files in the output directory.
 
 - `acl-precache-manifest.json`, a diagnostic description of the selected components, URLs, revisions, and generated
   cache name.
 - `acl-sw.js`, the service worker the browser installs.
 
 The precache manifest is separate from the component manifest passed to `registerManifest()`. The worker embeds its
-precache URLs.
+precache URLs. Deploy `public/acl-sw.js` as `/profile-app/acl-sw.js` alongside your shell. Generation writes the worker
+and report only. Your deployment must also serve all listed assets at the generated URLs. Add the
+[registration code](#register-the-worker) to `app.js` and regenerate after changing it.
 
 ## What is included
 
-For every selected component, generation includes:
+For each selected component, ACL includes the following resources.
 
 - Its template source.
 - Every transitive manifest dependency, in dependency-first order.
@@ -101,10 +119,11 @@ Repeat `--asset` for files or recursively included directories. Include the HTML
 modules and their imports, and Alpine.
 
 `--minify-js` gives project modules virtual `.min.js` URLs and hashes the minified bytes. Your build or development
-server must serve those URLs; offline generation does not write the files. Existing minified and remote assets are
+server must serve those URLs. Offline generation does not write the files. Existing minified and remote assets are
 unchanged. ACL uses its prebuilt minified files and hashes the selected delivery family.
 
-Without selectors, all groups are included. Repeat `--group` to select groups.
+Without `--group`, ACL includes all components, including ungrouped tags. Repeat the flag for multiple groups. This
+alternative assumes a manifest with `profile` and `navigation` groups.
 
 ```bash
 npx alpine-component-loader offline acl-manifest.json \
@@ -114,22 +133,29 @@ npx alpine-component-loader offline acl-manifest.json \
   --out-dir public/offline
 ```
 
-Unknown groups and missing required local assets fail generation.
+Unknown groups and missing required local assets fail generation. Use `--runtime-entry` for the deployed root or core
+module. Repeat `--runtime-feature` for capabilities used by your code or host markup, including `boundary`, `dynamic`,
+and `declarative` when applicable. See
+[runtime expansion](manifests-and-cli.md#explicit-module-preloads-and-offline-runtime-expansion) for what ACL infers.
 
-Remote assets are optional during installation. Their revision uses the URL unless explicitly supplied; local required
-assets use content hashes.
+Selecting `polyfills` includes the ACL wrapper only. [Self-host the upstream files](polyfills.md#self-hosted-delivery),
+supply the loader URL to `loadPolyfills()`, and list the files as assets.
+
+Remote assets are optional during installation. For component assets, ACL uses the definition's `templateRevision` if
+present. Otherwise it hashes local bytes or the remote URL. For explicit assets, ACL hashes local content or the remote
+URL. Verify that changes to assets also change the corresponding revisions.
 
 ## Paths: `basePath`, `--base-url`, and asset paths
 
-The manifest and offline CLI resolve two different concerns:
+Distinguish the paths ACL reads on disk from the URLs the browser requests.
 
 - `manifest.basePath` locates component sources relative to the manifest and is also part of their browser URL.
 - `--base-url` is the browser mount point for relative URLs, such as `/profile-app` when the application is hosted below
   that path.
-- `--asset` paths are resolved on disk relative to the manifest directory; their browser URLs are joined to `--base-url`
+- `--asset` paths are resolved on disk relative to the manifest directory. Their browser URLs are joined to `--base-url`
   unless already absolute or remote.
 
-For example:
+Consider this manifest beside a `components/` directory.
 
 ```json
 {
@@ -148,18 +174,15 @@ Absolute URLs remain unchanged. Match generated URLs to the deployment mount.
 
 ## Register the worker
 
-Register explicitly from the SSR-safe `alpine-component-loader/offline` entry after the component manifest has been
-registered:
+In `app.js`, start ACL after registering the manifest. Call the browser-only registration helper from the SSR-safe
+`alpine-component-loader/offline` module. If you need progress events, attach the listeners below **before**
+registering.
 
 ```js
 import AlpineComponentLoader from 'alpine-component-loader';
-import { getOfflineStatus, registerOfflineWorker } from 'alpine-component-loader/offline';
+import { activateOfflineWorker, getOfflineStatus, registerOfflineWorker } from 'alpine-component-loader/offline';
 
-const response = await fetch('/profile-app/acl-manifest.json');
-if (!response.ok) throw new Error(`Manifest request failed: ${response.status}`);
-
-const manifest = await response.json();
-await AlpineComponentLoader.registerManifest(manifest);
+await AlpineComponentLoader.registerManifestFrom('/profile-app/acl-manifest.json');
 await AlpineComponentLoader.start();
 
 const registration = await registerOfflineWorker('/profile-app/acl-sw.js', {
@@ -170,11 +193,11 @@ console.log(registration.scope);
 console.log(await getOfflineStatus());
 ```
 
-Activate an update after user approval. Storage usage and quota are reported when available.
+With prompt activation, call `await activateOfflineWorker(registration)` after the user approves an update. It returns
+`false` when there is no waiting or installing worker and `true` when it sends the activation message. Wait for control
+to change before relying on the new version. Registration rejects if the browser lacks service worker support.
 
-Service workers require HTTPS or localhost. Unsupported environments report an error.
-
-Listen for ACL registration events or native controller changes when the UI needs progress:
+Show progress in the UI by listening for registration events or native controller changes.
 
 ```js
 addEventListener('acl:offline-registered', (event) => {
@@ -194,7 +217,7 @@ navigator.serviceWorker.addEventListener('controllerchange', () => {
 });
 ```
 
-`getOfflineStatus()` is safe to use for diagnostics without exposing cache contents:
+Inspect worker diagnostics with `getOfflineStatus()` without exposing cached content.
 
 | Field           | Result                                                                                  |
 | --------------- | --------------------------------------------------------------------------------------- |
@@ -205,11 +228,11 @@ navigator.serviceWorker.addEventListener('controllerchange', () => {
 
 ## Installation, activation, and cache lifecycle
 
-The generated service worker:
+The generated service worker follows this sequence.
 
 1. Opens a content-addressed cache and adds every required local URL.
 2. Attempts optional remote URLs without failing the installation when they are unavailable.
-3. Calls `skipWaiting()` after successful installation only for `"activation": "immediate"`; prompt activation waits for
+3. Calls `skipWaiting()` after successful installation only for `"activation": "immediate"`. Prompt activation waits for
    `activateOfflineWorker()`.
 4. Deletes older caches with the same namespace during activation.
 5. Claims clients and intercepts exact selected GET URLs.
@@ -219,33 +242,46 @@ The generated service worker:
 8. On `QuotaExceededError`, trims the affected runtime cache, retries once, and publishes an `acl:offline-quota` browser
    event.
 
-Sorted assets and content hashes produce deterministic cache names. Asset or revision changes create a new cache;
-namespaces isolate cleanup.
+Sorted assets and content hashes produce deterministic cache names. Asset or revision changes create a new cache.
+Namespaces isolate cleanup.
 
 Worker activation may finish after page loading. Wait for `controllerchange` or reload before testing offline readiness.
 
 ## Runtime routes and data requests while offline
 
-Precache covers static assets. API data requires opt-in GET runtime caching with limits; component caches remain a
-separate layer.
+The worker handles only GET requests. An exact precache match takes priority. Configured navigation handling comes next.
+Other requests use the first runtime route whose path prefix and optional origin match. Omitting `origin` allows a
+matching path on any origin. Cache only responses suitable for reuse across visits.
 
-This example uses network-first API caching, at most 25 entries, and a 300-second age limit. Add an origin restriction
-when needed:
+For example, replace `runtimeRoutes` in the worker policy with the following array to prefer the network and reuse a
+recent cached response on network failure. Replace the example origin with the origin serving that endpoint.
 
-Component data behavior still follows each component's cache strategy:
+```json
+[
+    {
+        "origin": "https://api.example.com",
+        "path": "/profile-app/api/",
+        "strategy": "network-first",
+        "maxEntries": 25,
+        "maxAgeSeconds": 300
+    }
+]
+```
 
-- `cache-first` can reuse a stored response while it remains available.
-- `network-first` attempts the network and may fall back to a cached response.
-- `stale-while-revalidate` serves cached data and refreshes when possible.
-- `no-store` requires the network.
+Runtime strategies are `cache-first`, `network-first`, `stale-while-revalidate`, and `network-only`. The default limit
+is 50 entries per route with no age limit. Set a non-negative integer `maxEntries` and a non-negative `maxAgeSeconds` to
+bound retention.
+
+The component's [data cache](data.md#template-and-data-cache-strategies) runs separately. Its `no-store` setting
+bypasses ACL's shared component cache. A controlling service worker can still answer that request. Use `network-only`
+for a worker route that must always fetch.
 
 Polling pauses offline, and adaptive prefetch skips work when `navigator.onLine` is false. See [data](data.md) and
 [prefetch](prefetch.md).
 
 ## Safe generation and reproducibility
 
-Use `--dry-run` to compute the planned bundle without writing it, and combine it with `--json` to inspect
-machine-readable generated output:
+To inspect the planned bundle as JSON without writing files, combine `--dry-run` with `--json`.
 
 ```bash
 npx alpine-component-loader offline acl-manifest.json \
@@ -274,7 +310,8 @@ installation.
 
 ### The page is not controlled
 
-Check worker scope, registration, and whether the page has a controller.
+Check `(await getOfflineStatus()).registrations` for the expected scope and an active worker. Open a page within that
+scope and wait for `controllerchange` or reload. Confirm `controlled` is `true` before going offline.
 
 ### A new deployment serves old files
 

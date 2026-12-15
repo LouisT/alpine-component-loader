@@ -97,7 +97,7 @@ const DEFAULT_SOURCES = {
 </template>
 
 <template acl-component="demo-theme-toggle" acl-props='{ "mode": "String" }'>
-  <button class="theme-toggle" type="button" aria-label="Dark theme"
+  <button class="theme-toggle" type="button" aria-label="Light or Dark theme"
     x-bind:aria-pressed="$store.theme.mode === 'dark'"
     x-on:click="$store.theme.mode = $store.theme.mode === 'dark' ? 'light' : 'dark';
       $props.$emit('theme-change', { mode: $store.theme.mode })">

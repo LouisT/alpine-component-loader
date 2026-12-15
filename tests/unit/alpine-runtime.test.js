@@ -13,7 +13,7 @@ test('changing only the configured Alpine alias refreshes maintained browser and
         original =
             '<script src="https://cdn.jsdelivr.net/npm/alpinejs@3.15.12/dist/cdn.min.js"></script>\n' +
             'https://cdn.jsdelivr.net/npm/alpinejs@3/dist/module.esm.min.js\n' +
-            'https://cdn.jsdelivr.net/npm/canvas-confetti@1.6.0/dist/confetti.browser.min.js\n';
+            'https://cdn.jsdelivr.net/npm/canvas-confetti@1.9.4/dist/confetti.browser.min.js\n';
     context.after(async () => {
         // Release the isolated generation fixture
         await rm(root, {

@@ -1,39 +1,51 @@
 # Testing utilities
 
-`/testing` provides browser helpers for mounting components, waiting for states, recording events, and mocking fetch.
-Importing is SSR-safe; DOM operations require a browser or browser-like environment.
+Use `alpine-component-loader/testing` inside a browser to mount a component, wait for readiness, record events, and mock
+fetch. Importing the module is SSR-safe. Mounting requires DOM APIs. For runner-managed setup, see the
+[Playwright fixture](#playwright-fixture) or [Vitest Browser Mode fixture](#vitest-browser-mode-fixture).
 
 ## Running browser tests
 
-Use Node.js 22+. Pinned Playwright packages keep installer and test-runner browser revisions aligned:
+### In this repository
+
+Use Node.js 22.12+ and npm. From the repository root, install locked dependencies on a fresh checkout and build the
+modules used by the tests.
 
 ```bash
 npm ci
-npm run playwright:install -- chromium firefox webkit
+npm run build
+npm run test:browser
 ```
 
-The command installs Chromium, Firefox, and WebKit. Pass one engine to limit installation. Linux CI can use
-`playwright:install:ci -- <browser>` to include system dependencies.
+The browser scripts install or check their matching Playwright browser versions automatically. Choose a script for the
+coverage you need.
 
-Repository test scripts perform the matching install preflight automatically:
+| Command                       | Browsers                      |
+| ----------------------------- | ----------------------------- |
+| `npm run test:browser`        | Chromium                      |
+| `npm run test:other-browsers` | Firefox and WebKit            |
+| `npm run test:cross-browser`  | Chromium, Firefox, and WebKit |
+
+To install separately, run `npm run playwright:install -- chromium firefox webkit`. Select one engine to limit the
+download. Linux CI can use `npm run playwright:install:ci -- chromium` to include system dependencies. For a direct run
+after building, install the matching browsers first.
 
 ```bash
-npm run test:browser          # Chromium
-npm run test:other-browsers   # Firefox and WebKit
-npm run test:cross-browser    # Chromium, Firefox, and WebKit
+npx playwright install chromium
+npx playwright test tests/testing-integrations.spec.js --project=chromium
 ```
 
-For direct CLI use, install browsers first with `npx playwright install`:
+The integration test checks fixture isolation, event recording, and reset. Use `npx playwright test` for all projects
+after installing all three engines.
 
-```bash
-npx playwright install chromium firefox webkit
-npx playwright test
-```
+### In your application
 
-Use the helpers from a browser test module compiled or served by the application:
+Expose Alpine.js `>=3.14 <4` as `window.Alpine` and start it once per fixture page. Make the testing entry resolvable in
+the browser. Import the helpers used below from a browser test module.
 
 ```js
 import {
+    createACLTestHarness,
     installFetchMock,
     mountComponent,
     recordACLEvents,
@@ -41,22 +53,13 @@ import {
 } from 'alpine-component-loader/testing';
 ```
 
-Fixtures must expose Alpine 3.14-3.x as `window.Alpine` and start it once, rather than per test.
-
-Representative runner commands are:
-
-```bash
-npx playwright test
-npx playwright test tests/profile-card.spec.js --project=chromium
-```
-
 Playwright callbacks run in Node. Invoke DOM helpers in page code or `page.evaluate()` with a browser-resolvable support
 module. Browser-mode runners can import directly.
 
 ## Mount, update, and unmount
 
-`mountComponent()` generates a unique inline tag, starts/reuses the loader, mounts the element, and waits for the
-requested state:
+By default, `mountComponent()` creates a unique inline tag, starts or reuses the loader, mounts the element, and waits
+for the requested state.
 
 ```js
 const mounted = await mountComponent({
@@ -92,7 +95,7 @@ try {
 }
 ```
 
-Mount options are:
+Use these options to customize a mount.
 
 | Option       | Default             | Contract                                                    |
 | ------------ | ------------------- | ----------------------------------------------------------- |
@@ -110,8 +113,8 @@ Mount options are:
 
 Mount handles expose `element`, `update(values)`, `reload(options)`, and `unmount()`.
 
-`attributes` use HTML semantics: `true` creates presence; `false`, `null`, and `undefined` omit/remove. `properties` are
-assigned directly. Slots accept strings, nodes, arrays, or default/named records:
+For `attributes`, `true` adds the attribute. A value of `false`, `null`, or `undefined` omits or removes it.
+`properties` are assigned directly. Pass strings, nodes, arrays, or a record of default and named slots.
 
 ```js
 const mounted = await mountComponent({
@@ -128,18 +131,22 @@ const mounted = await mountComponent({
 
 ## Avoid custom-element collisions
 
-Custom elements cannot be unregistered. Use generated tags for repeated tests:
+Custom elements cannot be unregistered. Let ACL generate a new tag for each repeated test.
 
 ```js
 const first = await mountComponent({ template: '<p>First</p>' });
 const second = await mountComponent({ template: '<p>Second</p>' });
 
-console.assert(first.element.localName !== second.element.localName);
+try {
+    console.assert(first.element.localName !== second.element.localName);
+} finally {
+    await Promise.all([first.unmount(), second.unmount()]);
+}
 ```
 
-Use explicit `tagName` only when needed; never redefine it with another class or template.
+Use explicit `tagName` only when needed. Never redefine it with another class or template.
 
-A custom `container` can isolate mounts beneath one fixture:
+Supply a `container` to keep mounts under one fixture.
 
 ```js
 const fixture = document.querySelector('#test-fixture');
@@ -151,7 +158,7 @@ const mounted = await mountComponent({
 
 ## Wait for lifecycle states
 
-`waitForComponent()` waits for `ready`, `error`, or `destroyed` with timeout and abort support:
+Use `waitForComponent()` to wait for `ready`, `error`, or `destroyed`. It supports timeouts and cancellation.
 
 ```js
 const card = document.querySelector('profile-card');
@@ -161,10 +168,10 @@ card.remove();
 await waitForComponent(card, { state: 'destroyed', timeout: 1000 });
 ```
 
-Options are `state`, positive `timeout`, and optional `signal`. Matching states resolve immediately; all outcomes
+Options are `state`, positive `timeout`, and optional `signal`. Matching states resolve immediately. All outcomes
 release timers and listeners.
 
-Abort a pending wait when the owning test or route ends:
+Cancel a pending wait when its test or route ends.
 
 ```js
 const controller = new AbortController();
@@ -178,11 +185,13 @@ controller.abort('test-finished');
 await waiting.catch(error => console.assert(error.name === 'AbortError'));
 ```
 
-Error waiters resolve on `acl:error` or terminal error state. Timeouts reject with the requested state in the message.
+A state match resolves to the element. When an `error` waiter catches `acl:error`, it resolves to the event detail. An
+already idle host with `$props.$error` also matches. An abort rejects with `AbortError`. Timeouts reject with the
+requested state in the message.
 
 ## Record ACL events
 
-Create the recorder before the action under test:
+Start recording before you trigger the action under test.
 
 ```js
 const recorder = recordACLEvents(document, [
@@ -191,28 +200,31 @@ const recorder = recordACLEvents(document, [
     'acl:error',
 ]);
 
+let mounted;
 try {
-    const mounted = await mountComponent({ template: '<p>Ready</p>' });
+    mounted = await mountComponent({ template: '<p>Ready</p>' });
     const loadEnd = await recorder.waitFor('acl:loadend');
 
     console.assert(loadEnd.detail.tagName === mounted.element.localName);
     console.assert(recorder.records.map(event => event.type).includes('acl:loadstart'));
 
     recorder.clear();
-    await mounted.unmount();
 } finally {
     recorder.stop();
+    await mounted?.unmount();
 }
 ```
 
 The recorder exposes the live `records` array, `waitFor(name)`, `clear()`, and `stop()`.
 
-Default events cover loads, errors, cache/revalidation, and hydration. `waitFor(name)` returns a recorded event or waits
-for one. Idempotent `stop()` removes listeners and rejects pending waits.
+Default events cover loads, errors, cache/revalidation, and hydration. `waitFor(name, { timeout })` resolves to the
+first matching recorded event or waits up to 2,000 ms by default. Call `clear()` before an action if you want the next
+event of the same type. Idempotent `stop()` removes listeners and rejects pending waits.
 
 ## Mock successful requests
 
-`installFetchMock()` replaces the target’s `fetch`, records requests, and matches exact URLs, regexes, or callbacks:
+Use `installFetchMock()` to replace the target’s `fetch` and record requests. Match URLs with exact strings, regular
+expressions, or callbacks.
 
 ```js
 const profileUrl = new URL('/api/profile', location.href).href;
@@ -225,24 +237,24 @@ const mock = installFetchMock([
     },
 ]);
 
-const mounted = await mountComponent({
-    template: '<p x-text="$data?.name"></p>',
-    options: { data: { src: '/api/profile' } },
-});
-
+let mounted;
 try {
+    mounted = await mountComponent({
+        template: '<p x-text="$props.$data?.name"></p>',
+        options: { data: { src: '/api/profile', cacheStrategy: 'no-store' } },
+    });
     console.assert(mock.requests.length === 1);
     console.assert(mock.requests[0].method === 'GET');
     console.assert(mounted.element.textContent.includes('Ada'));
 } finally {
-    await mounted.unmount();
     mock.restore();
+    await mounted?.unmount();
 }
 ```
 
 Objects become JSON responses with a content type. Return a `Response` for streams or custom status/headers.
 
-Each mock route may use:
+Choose a response for each mock route.
 
 | Field      | Contract                                                        |
 | ---------- | --------------------------------------------------------------- |
@@ -257,79 +269,92 @@ Each mock route may use:
 
 ## Mock errors, delays, and cancellation
 
-Model a retryable server response:
+Use a fresh endpoint or bypass the component cache so a previous success cannot hide the request. This route always
+returns HTTP 503. Wait for the error state and verify that one retry produces two requests.
 
 ```js
-const mock = installFetchMock([
-    {
-        match: /\/api\/profile$/,
-        status: 503,
-        body: { error: 'temporarily unavailable' },
-        headers: { 'retry-after': '0' },
-    },
-]);
-
-const mounted = await mountComponent({
-    template: '<p>Profile</p>',
-    options: {
-        data: { src: '/api/profile', retries: 1, retryDelay: 0 },
-    },
-});
-
-console.assert(mock.requests.length === 2);
-await mounted.unmount();
-mock.restore();
+const harness = createACLTestHarness();
+try {
+    const mock = harness.mockFetch([
+        {
+            match: /\/api\/profile$/,
+            status: 503,
+            body: { error: 'temporarily unavailable' },
+            headers: { 'retry-after': '0' },
+        },
+    ]);
+    await harness.mount({
+        template: '<p>Profile</p>',
+        state: 'error',
+        options: {
+            data: { src: '/api/profile', retries: 1, retryDelay: 0, cacheStrategy: 'no-store' },
+        },
+    });
+    console.assert(mock.requests.length === 2);
+} finally {
+    await harness.cleanup();
+}
 ```
 
-`delay` supports cancellation tests: aborted requests reject with `AbortError`:
+A delayed mock rejects with `AbortError` when the caller cancels the request.
 
 ```js
 const mock = installFetchMock([
     { match: /\/api\/slow$/, delay: 1000, response: { ready: true } },
 ]);
 
-const controller = new AbortController();
-const request = fetch('/api/slow', { signal: controller.signal });
-controller.abort('superseded');
-
-await request.catch(error => console.assert(error.name === 'AbortError'));
-mock.restore();
+try {
+    const controller = new AbortController();
+    const request = fetch('/api/slow', { signal: controller.signal });
+    controller.abort('superseded');
+    await request.catch(error => console.assert(error.name === 'AbortError'));
+} finally {
+    mock.restore();
+}
 ```
 
-The returned fetch-mock controller exposes:
+Manage requests through the returned controller.
 
 | Member              | Result                                                                                             |
 | ------------------- | -------------------------------------------------------------------------------------------------- |
 | `requests`          | Live normalized request records containing `url`, `method`, `headers`, and the original `request`. |
 | `reset(nextRoutes)` | Clear request history and optionally replace the route table.                                      |
-| `restore()`         | Restore the target's original `fetch`; safe to call during cleanup.                                |
+| `restore()`         | Restore the target's original `fetch`. Safe to call during cleanup.                                |
 
 Unmatched requests throw with method/URL, preventing accidental network access.
 
 ## Automatic test harness
 
-`createACLTestHarness()` owns an isolated loader, mounts, recorders, and fetch mocks. `cleanup()` unmounts, restores
-fetch, stops recorders, and disposes; `reset()` does the same and creates a fresh loader. Assert order with
-`assertLifecycleSequence()` or `harness.assertLifecycle()`:
+By default, `createACLTestHarness()` owns an isolated loader, mounts, recorders, and fetch mocks. Use
+`harness.assertLifecycle()` or `assertLifecycleSequence()` to check event order. Both allow unrelated events between
+matches unless you pass `{ exact: true }`.
 
 ```js
 const harness = createACLTestHarness();
-const events = harness.record(document, ['acl:loadstart', 'acl:loadend']);
-await harness.mount({ template: '<p>ready</p>' });
-
-harness.assertLifecycle(events.records, ['acl:loadstart', 'acl:loadend']);
-await harness.cleanup();
+try {
+    const events = harness.record(document, ['acl:loadstart', 'acl:loadend']);
+    await harness.mount({ template: '<p>ready</p>' });
+    harness.assertLifecycle(events.records, ['acl:loadstart', 'acl:loadend']);
+} finally {
+    await harness.cleanup();
+}
 ```
 
-Options include an existing `loader`, isolated `loaderOptions`, `container`, and `disposeLoader` (default `true` when no
-loader is supplied).
+The harness exposes `loader`, `mount()`, `record()`, `mockFetch()`, and `assertLifecycle()`. Set `container` to scope
+mounts and `loaderOptions` for newly created loaders. Supplying an existing `loader` changes the default `disposeLoader`
+from `true` to `false`.
 
-The harness exposes `loader`, `mount()`, `record()`, `mockFetch()`, and `assertLifecycle()`. `reset()` refreshes state;
-idempotent `cleanup()` permanently releases it.
+- `reset()` unmounts components, stops recorders, and restores fetch. With `disposeLoader: true` it disposes the loader
+  and creates a fresh one. Otherwise it keeps the loader and clears metrics and data cache. It returns the active
+  loader.
+- `cleanup()` releases the same resources and disposes the loader only when configured to do so. It permanently closes
+  the harness. Repeated cleanup is safe.
 
 ## Playwright fixture
 
-`/testing/playwright` exports `createACLPlaywrightTest()` with `acl` and optional worker-scoped `aclServer` fixtures:
+Install the optional `@playwright/test` peer (`>=1.61 <2`) and the browser you intend to use. The example assumes
+`test-app/index.html` starts Alpine. Import `createACLPlaywrightTest()` from `/testing/playwright` to get the `acl`
+fixture and an optional worker-scoped `aclServer`.
 
 ```js
 import { createACLPlaywrightTest, expect } from 'alpine-component-loader/testing/playwright';
@@ -345,13 +370,13 @@ test('resets loader state', async ({ acl }) => {
 });
 ```
 
-Fixture factory options are:
+Pass these options to the fixture factory.
 
-| Option      | Contract                                                                  |
-| ----------- | ------------------------------------------------------------------------- |
-| `server`    | `false` or options forwarded to `startACLTestServer()`.                   |
-| `route`     | Page route opened before installing the browser harness; defaults to `/`. |
-| `moduleUrl` | Browser-resolvable testing entry when no packaged server is used.         |
+| Option      | Contract                                                                                                                  |
+| ----------- | ------------------------------------------------------------------------------------------------------------------------- |
+| `server`    | `false` or options forwarded to `startACLTestServer()`.                                                                   |
+| `route`     | With a server, the fixture navigates here before installing the harness. Defaults to `/`.                                 |
+| `moduleUrl` | Required without a packaged server. The fixture skips navigation in that case. Supply a browser-resolvable testing entry. |
 
 `acl` exposes `page`, nullable `server`, `reset()`, and `metrics()`. `aclServer` exposes `origin`, `url`, `root`,
 `indexPath`, and `close()`.
@@ -359,8 +384,8 @@ Fixture factory options are:
 The server fixture uses `/testing/server`’s `startACLTestServer()`, an ephemeral loopback port, no file watching, and
 worker-end cleanup.
 
-Direct servers default to `watchFiles: false`. When enabled, debounce is 75 ms and safety scans run every 5,000 ms.
-`watchPollInterval: 0` disables scans:
+Direct servers default to `watchFiles: false`. When enabled, debounce is 75 ms and safety scans run every 5,000 ms. Set
+`watchPollInterval` to `0` to disable scans.
 
 ```js
 import { startACLTestServer } from 'alpine-component-loader/testing/server';
@@ -371,6 +396,13 @@ const server = await startACLTestServer({
     watchDebounce: 50,
     watchPollInterval: 0,
 });
+
+try {
+    console.log(server.url);
+    // Run tests against server.url here.
+} finally {
+    await server.close();
+}
 ```
 
 Server options are `root`, `index`, `host`, `port`, `watchFiles`, `watchDebounce`, `watchPollInterval`, and
@@ -382,7 +414,7 @@ loaders, metrics, recorder cleanup, reset, and disposal.
 
 ## Vitest Browser Mode fixture
 
-`createACLVitestFixture()` accepts Vitest's hooks rather than importing a specific Vitest release:
+Pass your Vitest hooks to `createACLVitestFixture()`. The helper works without importing a particular Vitest release.
 
 ```js
 import { afterEach, beforeEach, expect, it } from 'vitest';
@@ -392,7 +424,7 @@ const acl = createACLVitestFixture({ beforeEach, afterEach });
 
 it('mounts a component', async () => {
     const mounted = await acl.current.mount({ template: '<p>ready</p>' });
-    expect(mounted.element._state).toBe('ready');
+    expect(mounted.element.textContent).toContain('ready');
 });
 ```
 
@@ -402,14 +434,15 @@ Use this adapter in Vitest Browser Mode for real DOM, Custom Elements, and Cache
 
 ## Manual Playwright integration pattern
 
-Expose a small browser module from the test application:
+For an existing app server, set Playwright’s `baseURL` to that server. Serve `/test-fixture.html` with Alpine
+initialized and a browser mapping for `alpine-component-loader/testing`. Expose this module from the application.
 
 ```js
 // public/test-support/acl-testing.js
 export * from 'alpine-component-loader/testing';
 ```
 
-Then call it in the page:
+Then invoke the helper in the page.
 
 ```js
 import { expect, test } from '@playwright/test';

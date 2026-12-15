@@ -21,10 +21,35 @@ test('source and published root entries import without browser globals', async (
 });
 
 test('the auto entry is a browser-only no-op during SSR', async () => {
-    // Exercise the test scenario
-    const auto = await import('alpine-component-loader/auto');
+    // Check the values shared with the root entry without starting a browser
+    const auto = await import('alpine-component-loader/auto'),
+        root = await import('alpine-component-loader');
     assert.equal(auto.default.version, version);
+    assert.equal(auto.ACLLoadError, root.ACLLoadError);
+    assert.equal(auto.createIndexedDBPersistenceAdapter, root.createIndexedDBPersistenceAdapter);
+    assert.equal('createLoader' in auto, false);
     await auto.startAutoLoader();
+});
+
+test('the SSR entry sanitizes fragments with an optional URL policy and caller context', async () => {
+    // Exercise the named package export without constructing a renderer
+    const { sanitizeSSRHtml } = await import('alpine-component-loader/ssr'),
+        fragment = '<a href="/docs">Docs</a>',
+        calls = [];
+    assert.equal(sanitizeSSRHtml(fragment), fragment);
+    const result = sanitizeSSRHtml(
+        fragment,
+        {
+            urlPolicy(url, { section, element, attribute }) {
+                // Capture the merged context and decline this link
+                calls.push([url, section, element, attribute]);
+                return false;
+            },
+        },
+        { section: 'docs' },
+    );
+    assert.equal(result, '<a>Docs</a>');
+    assert.deepEqual(calls, [['/docs', 'docs', 'a', 'href']]);
 });
 
 test('debugger and dev utilities are safe to import during SSR', async () => {

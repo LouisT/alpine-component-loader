@@ -8,7 +8,7 @@ const moduleSuffix = new URL(import.meta.url).pathname.endsWith('.min.js') ? '.m
         { HTMLElementBase },
         { INTERNAL_COMPONENT_ATTRIBUTES, readDeclarativeOptionSettings },
         { parsePropDefinitions },
-        { parseJson, parseListAttribute, resolveWindowPath },
+        { parseListAttribute, resolveWindowPath },
     ] = await Promise.all([
         importLocalModule('../runtime/config.js'),
         importLocalModule('../runtime/data-options.js'),
@@ -72,7 +72,7 @@ export const createDeclarativeLoader = (loaderClass) =>
 
             // Merge descriptor-driven data controls with the remaining declarative-only options
             const declaredProps = parsePropDefinitions(this.getAttribute('acl-props') || '{}'),
-                declarativeOptions = readDeclarativeOptionSettings(this, loaderClass.globalConfig),
+                declarativeOptions = readDeclarativeOptionSettings(this, loaderClass.globalConfig, loaderClass),
                 config = {
                     shadow: this.hasAttribute('shadow')
                         ? this.getAttribute('shadow') !== 'false'

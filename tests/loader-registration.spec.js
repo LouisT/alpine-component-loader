@@ -293,10 +293,12 @@ test('start registers definitions that arrive while cache pruning is pending', a
     const registered = await page.evaluate(
         // Pause pruning, add a late definition, and complete the shared startup transaction
         async (baseUrl) => {
-            const [{ default: Loader }, { default: RuntimeLoader }] = await Promise.all([
+            const [{ default: Loader }, { createRuntime }, { getContext }] = await Promise.all([
                     import(`${baseUrl}/src/index.js`),
                     import(`${baseUrl}/src/runtime/loader.js`),
+                    import(`${baseUrl}/src/runtime/context.js`),
                 ]),
+                RuntimeLoader = createRuntime(getContext()),
                 initialTemplate = document.createElement('template'),
                 lateTemplate = document.createElement('template');
             initialTemplate.innerHTML = '<p>initial</p>';

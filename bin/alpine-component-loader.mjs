@@ -14,6 +14,7 @@ const usage = `Usage:
   alpine-component-loader manifest [directory] [options]
   alpine-component-loader routes [target] [options]
   alpine-component-loader watch [options]
+  alpine-component-loader preload <manifest> --entry-url <url> [options]
   alpine-component-loader offline <manifest> [options]
   alpine-component-loader types <manifest> [options]
   alpine-component-loader schema [options]
@@ -78,9 +79,14 @@ Project options:
   --force                  Allow replacing existing generated files
 
 Preload options:
-  --entry-url <url>        Runtime index.js or index.min.js URL
-  --tag / --group <name>   Select initial manifest roots (repeatable)
+  --entry-url <url>        Required runtime URL for index.js, core.js, or a .min.js variant
+  --tag <name>             Select an initial component (repeatable)
+  --group <name>           Select an initial manifest group (repeatable)
   --feature <name>         Include an imperative runtime capability (repeatable)
+  --out <file>             Also write HTML hints to a file
+  --dry-run                Print hints without writing a file
+  --json                   Print the URLs and HTML as JSON
+  --force                  Allow replacing an existing hints file
 
 Offline options:
   --runtime-entry <url>    Expand the runtime module graph
@@ -102,6 +108,14 @@ Contract options:
   --force                  Allow replacing existing generated files
   -h, --help          Show this help
 `;
+
+// Recognize an option independently of how its value is supplied
+const flagName = (argument) => argument.split('=', 1)[0];
+// Limit value parsing to options supported by this command
+const valueFlag = (argument, names) => {
+    const name = flagName(argument);
+    return names.includes(name) ? name : undefined;
+};
 
 // Read either a separate or equals-delimited command-line option value
 const readFlagValue = (args, index, name) => {
@@ -183,10 +197,7 @@ const parseCLIArgumentsInternal = (
         // Process for
         for (let position = 0; position < args.length; position++) {
             const argument = args[position],
-                valueOption = ['--task', '--debounce', '--poll-interval'].find(
-                    // Run this operation
-                    (name) => argument === name || argument.startsWith(`${name}=`),
-                );
+                valueOption = valueFlag(argument, ['--task', '--debounce', '--poll-interval']);
             if (argument === '-h' || argument === '--help')
                 return {
                     // Configure this value
@@ -228,10 +239,7 @@ const parseCLIArgumentsInternal = (
         // Process for
         for (let position = 0; position < args.length; position++) {
             const argument = args[position],
-                valueOption = ['--manifest', '--route', '--out-dir', '--target', '--timeout'].find(
-                    // Run this operation
-                    (name) => argument === name || argument.startsWith(`${name}=`),
-                );
+                valueOption = valueFlag(argument, ['--manifest', '--route', '--out-dir', '--target', '--timeout']);
             if (argument === '-h' || argument === '--help')
                 return {
                     // Configure this value
@@ -283,7 +291,7 @@ const parseCLIArgumentsInternal = (
                     command,
                     help: true,
                 };
-            if (argument === '--template' || argument.startsWith('--template=')) {
+            if (flagName(argument) === '--template') {
                 const result = readFlagValue(args, position, '--template');
                 template = result.value;
                 position += result.consumed;
@@ -322,7 +330,7 @@ const parseCLIArgumentsInternal = (
         // Run this operation
         for (let position = 0; position < args.length; position++) {
             const argument = args[position],
-                valueOption = [
+                valueOption = valueFlag(argument, [
                     '--root',
                     '--route',
                     '--format',
@@ -330,10 +338,7 @@ const parseCLIArgumentsInternal = (
                     '--timeout',
                     '--baseline',
                     '--suppressions',
-                ].find(
-                    // Run this operation
-                    (name) => argument === name || argument.startsWith(`${name}=`),
-                );
+                ]);
             if (argument === '-h' || argument === '--help')
                 return {
                     // Return the selected command with help enabled
@@ -374,16 +379,8 @@ const parseCLIArgumentsInternal = (
         };
         // Process forof
         for (const [name, value, explicit] of [
-            [
-                'baselineFile',
-                baselineFile,
-                args.some((argument) => argument === '--baseline' || argument.startsWith('--baseline=')),
-            ],
-            [
-                'suppressionsFile',
-                suppressionsFile,
-                args.some((argument) => argument === '--suppressions' || argument.startsWith('--suppressions=')),
-            ],
+            ['baselineFile', baselineFile, args.some((argument) => flagName(argument) === '--baseline')],
+            ['suppressionsFile', suppressionsFile, args.some((argument) => flagName(argument) === '--suppressions')],
             ['updateBaseline', updateBaseline, args.includes('--update-baseline')],
         ])
             Object.defineProperty(result, name, {
@@ -410,10 +407,7 @@ const parseCLIArgumentsInternal = (
         // Iterate over the indexed values
         for (let position = 0; position < args.length; position++) {
             const argument = args[position],
-                valueOption = ['--out', '--custom-elements-out', '--kind'].find(
-                    // Find the matching item
-                    (name) => argument === name || argument.startsWith(`${name}=`),
-                );
+                valueOption = valueFlag(argument, ['--out', '--custom-elements-out', '--kind']);
             if (argument === '-h' || argument === '--help')
                 return {
                     command,
@@ -472,10 +466,7 @@ const parseCLIArgumentsInternal = (
         // Process queued work in a bounded deterministic order
         for (let position = 0; position < args.length; position++) {
             const argument = args[position],
-                flag = ['--entry-url', '--tag', '--group', '--feature', '--out'].find(
-                    // Resolve this operation and preserve independent ownership
-                    (name) => argument === name || argument.startsWith(`${name}=`),
-                );
+                flag = valueFlag(argument, ['--entry-url', '--tag', '--group', '--feature', '--out']);
             if (argument === '--help' || argument === '-h')
                 return {
                     command,
@@ -521,7 +512,7 @@ const parseCLIArgumentsInternal = (
                     command,
                     help: true,
                 };
-            const valueOption = [
+            const valueOption = valueFlag(argument, [
                 '--group',
                 '--asset',
                 '--out-dir',
@@ -530,10 +521,7 @@ const parseCLIArgumentsInternal = (
                 '--config',
                 '--runtime-entry',
                 '--runtime-feature',
-            ].find(
-                // Find the matching item
-                (name) => argument === name || argument.startsWith(`${name}=`),
-            );
+            ]);
             if (valueOption) {
                 const result = readFlagValue(args, position, valueOption);
                 position += result.consumed;
@@ -601,10 +589,7 @@ const parseCLIArgumentsInternal = (
                     command,
                     help: true,
                 };
-            const valueOption = ['--dir', '--manifest', '--out', '--infer'].find(
-                // Find the matching item
-                (name) => argument === name || argument.startsWith(`${name}=`),
-            );
+            const valueOption = valueFlag(argument, ['--dir', '--manifest', '--out', '--infer']);
             if (valueOption) {
                 const result = readFlagValue(args, position, valueOption);
                 position += result.consumed;
@@ -698,7 +683,7 @@ const parseCLIArgumentsInternal = (
                     command,
                     help: true,
                 };
-            const valueOption = [
+            const valueOption = valueFlag(argument, [
                 '--root',
                 '--route',
                 '--out-dir',
@@ -709,10 +694,7 @@ const parseCLIArgumentsInternal = (
                 '--mobile',
                 '--desktop',
                 '--breakpoint',
-            ].find(
-                // Find the matching item
-                (name) => argument === name || argument.startsWith(`${name}=`),
-            );
+            ]);
             if (valueOption) {
                 const result = readFlagValue(args, position, valueOption);
                 position += result.consumed;
@@ -778,13 +760,13 @@ const parseCLIArgumentsInternal = (
     for (let position = 0; position < args.length; position++) {
         const argument = args[position];
         if (argument === '-h' || argument === '--help') return { help: true };
-        if (argument === '--host' || argument.startsWith('--host=')) {
+        if (flagName(argument) === '--host') {
             const result = readFlagValue(args, position, '--host');
             host = result.value;
             position += result.consumed;
             continue;
         }
-        if (argument === '--port' || argument.startsWith('--port=')) {
+        if (flagName(argument) === '--port') {
             const result = readFlagValue(args, position, '--port');
             port = Number(result.value);
             if (!Number.isInteger(port) || port < 0 || port > 65535)
@@ -792,7 +774,7 @@ const parseCLIArgumentsInternal = (
             position += result.consumed;
             continue;
         }
-        if (argument === '--root' || argument.startsWith('--root=')) {
+        if (flagName(argument) === '--root') {
             const result = readFlagValue(args, position, '--root');
             root = resolve(invocationDirectory, result.value);
             position += result.consumed;
@@ -825,7 +807,7 @@ export const parseCLIArguments = (
     // Process for
     for (let position = 1; position < args.length; position++) {
         const argument = args[position];
-        if (argument !== projectFlag && !argument.startsWith(`${projectFlag}=`)) continue;
+        if (flagName(argument) !== projectFlag) continue;
         const result = readFlagValue(args, position, projectFlag);
         projectConfigFile = resolve(invocationDirectory, result.value);
         args.splice(position, result.consumed + 1);
@@ -873,83 +855,32 @@ export const applyProjectConfiguration = // Run this operation
             optional: true,
         });
 
-        const next = {
-            // Configure this value
-            ...options,
-            projectConfig: config,
-        };
+        const explicitFlags = new Set(options.rawArguments?.map(flagName)),
+            next = {
+                ...options,
+                projectConfig: config,
+            };
         if (options.command === 'manifest') {
             const defaultDirectory = resolve(options.invocationDirectory || process.cwd(), 'components');
             if (options.directory === defaultDirectory && config.components?.directory)
                 next.directory = config.components.directory;
-            if (
-                !options.rawArguments?.some(
-                    // Run this operation
-                    (argument) => argument === '--out' || argument.startsWith('--out='),
-                )
-            )
-                next.outFile = config.components?.manifest || options.outFile;
-            if (
-                !options.rawArguments?.some(
-                    // Run this operation
-                    (argument) => argument === '--infer' || argument.startsWith('--infer='),
-                )
-            )
-                next.inference = config.components?.inference || options.inference;
+            if (!explicitFlags.has('--out')) next.outFile = config.components?.manifest || options.outFile;
+            if (!explicitFlags.has('--infer')) next.inference = config.components?.inference || options.inference;
         } else if (options.command === 'types') {
             next.manifestFile = options.manifestFile || config.components?.manifest;
-            if (
-                !options.rawArguments?.some(
-                    // Run this operation
-                    (argument) => argument === '--out' || argument.startsWith('--out='),
-                )
-            )
-                next.outFile = config.contracts?.types || options.outFile;
-            if (
-                !options.rawArguments?.some(
-                    // Run this operation
-                    (argument) => argument === '--custom-elements-out' || argument.startsWith('--custom-elements-out='),
-                )
-            )
+            if (!explicitFlags.has('--out')) next.outFile = config.contracts?.types || options.outFile;
+            if (!explicitFlags.has('--custom-elements-out'))
                 next.customElementsFile = config.contracts?.customElements || options.customElementsFile;
         } else if (options.command === 'audit') {
             next.baselineFile = options.baselineFile || config.audit?.baseline;
             next.suppressionsFile = options.suppressionsFile || config.audit?.suppressions;
-            if (
-                !options.rawArguments?.some(
-                    // Run this operation
-                    (argument) => argument === '--root' || argument.startsWith('--root='),
-                )
-            )
-                next.root = config.audit?.root || options.root;
-            if (
-                !options.rawArguments?.some(
-                    // Run this operation
-                    (argument) => argument === '--route' || argument.startsWith('--route='),
-                )
-            )
+            if (!explicitFlags.has('--root')) next.root = config.audit?.root || options.root;
+            if (!explicitFlags.has('--route'))
                 next.routes = options.routes.length ? options.routes : config.audit?.routes || options.routes;
-            if (
-                !options.rawArguments?.some(
-                    // Run this operation
-                    (argument) => argument === '--out' || argument.startsWith('--out='),
-                )
-            )
+            if (!explicitFlags.has('--out'))
                 next.outFile = config.audit?.out || config.audit?.outFile || options.outFile;
-            if (
-                !options.rawArguments?.some(
-                    // Run this operation
-                    (argument) => argument === '--format' || argument.startsWith('--format='),
-                )
-            )
-                next.format = config.audit?.format || options.format;
-            if (
-                !options.rawArguments?.some(
-                    // Run this operation
-                    (argument) => argument === '--timeout' || argument.startsWith('--timeout='),
-                )
-            )
-                next.timeout = config.audit?.timeout || options.timeout;
+            if (!explicitFlags.has('--format')) next.format = config.audit?.format || options.format;
+            if (!explicitFlags.has('--timeout')) next.timeout = config.audit?.timeout || options.timeout;
             if (!next.routes.length)
                 throw new TypeError('The audit command requires configured routes or a route argument.');
         } else if (options.command === 'routes') {
@@ -968,64 +899,23 @@ export const applyProjectConfiguration = // Run this operation
                   )
                 : config.routes?.entries || [];
             next.root = config.root;
-            if (
-                !options.rawArguments?.some(
-                    // Run this operation
-                    (argument) => argument === '--timeout' || argument.startsWith('--timeout='),
-                )
-            )
-                next.timeout = config.routes?.timeout || options.timeout;
+            if (!explicitFlags.has('--timeout')) next.timeout = config.routes?.timeout || options.timeout;
             next.browserType = config.routes?.browserType;
         } else if (options.command === 'watch') {
-            if (
-                !options.rawArguments?.some(
-                    // Run this operation
-                    (argument) => argument === '--debounce' || argument.startsWith('--debounce='),
-                )
-            )
-                next.debounce = config.watch?.debounce ?? options.debounce;
-            if (
-                !options.rawArguments?.some(
-                    // Run this operation
-                    (argument) => argument === '--poll-interval' || argument.startsWith('--poll-interval='),
-                )
-            )
+            if (!explicitFlags.has('--debounce')) next.debounce = config.watch?.debounce ?? options.debounce;
+            if (!explicitFlags.has('--poll-interval'))
                 next.pollInterval = config.watch?.pollInterval ?? options.pollInterval;
         } else if (options.command === 'skeleton') {
             next.target = options.target || config.skeleton?.target;
-            if (
-                !options.rawArguments?.some(
-                    // Run this operation
-                    (argument) => argument === '--root' || argument.startsWith('--root='),
-                )
-            )
-                next.root = config.skeleton?.root || options.root;
-            if (
-                !options.rawArguments?.some(
-                    // Run this operation
-                    (argument) => argument === '--out-dir' || argument.startsWith('--out-dir='),
-                )
-            )
-                next.outDir = config.skeleton?.outDir || options.outDir;
-            if (
-                !options.rawArguments?.some(
-                    // Run this operation
-                    (argument) => argument === '--timeout' || argument.startsWith('--timeout='),
-                )
-            )
-                next.timeout = config.skeleton?.timeout || options.timeout;
+            if (!explicitFlags.has('--root')) next.root = config.skeleton?.root || options.root;
+            if (!explicitFlags.has('--out-dir')) next.outDir = config.skeleton?.outDir || options.outDir;
+            if (!explicitFlags.has('--timeout')) next.timeout = config.skeleton?.timeout || options.timeout;
             if (!next.target)
                 throw new TypeError('The skeleton command requires a configured URL, directory, or HTML target.');
         } else if (options.command === 'offline') {
             next.runtime = options.runtime || config.offline?.runtime;
             next.manifestFile = options.manifestFile || config.offline?.manifest || config.components?.manifest;
-            if (
-                !options.rawArguments?.some(
-                    // Run this operation
-                    (argument) => argument === '--out-dir' || argument.startsWith('--out-dir='),
-                )
-            )
-                next.outDir = config.offline?.outDir || options.outDir;
+            if (!explicitFlags.has('--out-dir')) next.outDir = config.offline?.outDir || options.outDir;
             if (!next.manifestFile)
                 throw new TypeError('The offline command requires a configured component manifest or argument.');
         } else if (options.command === 'schema') {
@@ -1035,28 +925,14 @@ export const applyProjectConfiguration = // Run this operation
                     : options.kind === 'offline'
                       ? 'offlineSchema'
                       : 'manifestSchema';
-            if (
-                !options.rawArguments?.some(
-                    // Run this operation
-                    (argument) => argument === '--out' || argument.startsWith('--out='),
-                )
-            )
-                next.outFile = config.contracts?.[field] || options.outFile;
+            if (!explicitFlags.has('--out')) next.outFile = config.contracts?.[field] || options.outFile;
         } else if (options.command === 'init') {
             const defaultDirectory = resolve(options.invocationDirectory || process.cwd(), 'components');
             if (options.directory === defaultDirectory && config.components?.directory)
                 next.directory = config.components.directory;
             next.manifestFile = options.manifestFile || config.components?.manifest;
         } else if (options.command === 'serve') {
-            if (
-                !options.target &&
-                config.root &&
-                !options.rawArguments?.some(
-                    // Preserve an explicit serve root ahead of the configured default
-                    (argument) => argument === '--root' || argument.startsWith('--root='),
-                )
-            )
-                next.root = config.root;
+            if (!options.target && config.root && !explicitFlags.has('--root')) next.root = config.root;
         }
         if (options.command === 'types' && !next.manifestFile)
             throw new TypeError('The types command requires a configured component manifest or argument.');

@@ -39,6 +39,17 @@ test('core demo requires explicit discovery and excludes optional implementation
     await expect(page.locator('#report')).toContainText('"discovered": true');
 });
 // Verify the browser behavior at this boundary
+test('the isolation demo on core offers the factory entry before creating either owner', async ({ page }) => {
+    // The core entry cannot provide independent ownership through its default class
+    await page.goto(
+        application.origin + '/__acl_hmr/examples/frame.html?runtime=/__acl_hmr/modules/core.min.js&demo=loaders',
+    );
+    await expect(page.locator('#status')).toContainText('require the default entry');
+    await page.getByRole('button', { name: 'Use the default entry' }).click();
+    await expect(page.locator('#report')).toContainText('"independentConfiguration": true');
+});
+
+// Verify oversized templates still have an explicit recovery path
 test('limits demo reports streamed oversize, timeout, opt-outs, and retry', async ({ page }) => {
     await openDemo(page, 'limits');
     await page
@@ -109,6 +120,12 @@ test('pooling and scheduling demos release ownership after actual completion', a
 });
 // Verify the browser behavior at this boundary
 test('prefetch and preload inspectors demonstrate bounded ownership and explicit selection', async ({ page }) => {
+    // Delay first-use activation past the old sampling interval
+    await page.route('**/runtime/template-loader.min.js', async (route) => {
+        // Simulate a slow network response without delaying subsequent fetches
+        await new Promise((resolve) => setTimeout(resolve, 150));
+        await route.continue();
+    });
     await openDemo(page, 'prefetch');
     await page.getByRole('button', { name: 'Start overlapping batches' }).click();
     await expect(page.locator('#report')).toContainText('"peak": 4');

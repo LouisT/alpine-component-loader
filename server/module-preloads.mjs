@@ -2,6 +2,14 @@ import { readFile } from 'node:fs/promises';
 import { normalizeManifest, resolveManifestDependencyTags } from '../dist/runtime/registry.js';
 import { moduleClosure } from './module-graph.mjs';
 
+// Load a fresh graph for each generation so rebuilds never reuse stale module edges
+const readGraph = async () => JSON.parse(await readFile(new URL('../dist/module-graph.json', import.meta.url), 'utf8'));
+// Recognize both delivery families for explicit core entries
+const entryPath = (entryUrl) =>
+    entryUrl && /\/core(?:\.min)?\.js$/.test(new URL(entryUrl, 'https://acl.invalid/').pathname)
+        ? 'core.js'
+        : 'index.js';
+
 // Infer only capabilities activated by explicit manifest definitions
 export const selectRuntimeModules = async ({
     manifest,
@@ -11,8 +19,10 @@ export const selectRuntimeModules = async ({
     all = false,
     entryUrl,
 }) => {
-    const graph = JSON.parse(await readFile(new URL('../dist/module-graph.json', import.meta.url), 'utf8')),
+    // Index the validated definitions once for selection and capability inference
+    const graph = await readGraph(),
         normalized = normalizeManifest(manifest),
+        components = new Map(normalized.components.map((component) => [component.tagName, component])),
         roots = [...tags];
     groups.forEach((group) => {
         if (!manifest.groups?.[group]) throw new TypeError(`Unknown manifest group ${group}`);
@@ -20,20 +30,16 @@ export const selectRuntimeModules = async ({
     });
     if (all && !roots.length) roots.push(...normalized.order);
     roots.forEach((tag) => {
-        if (!normalized.order.includes(tag)) throw new TypeError(`Unknown component ${tag}`);
+        if (!components.has(tag)) throw new TypeError(`Unknown component ${tag}`);
     });
     const selected = resolveManifestDependencyTags(normalized, roots),
         capabilities = new Set(features),
-        modules = new Set([
-            entryUrl && /\/core(?:\.min)?\.js$/.test(new URL(entryUrl, 'https://acl.invalid/').pathname)
-                ? 'core.js'
-                : 'index.js',
-            'runtime/loader.js',
-        ]);
+        entry = entryPath(entryUrl),
+        modules = new Set([entry, 'runtime/loader.js']);
     if (selected.length) modules.add('runtime/registry.js');
     selected.forEach((tag) => {
         // Derive optional roots without importing them into the browser facade
-        const component = normalized.components.find((item) => item.tagName === tag),
+        const component = components.get(tag),
             options = component.options || {};
         capabilities.add('component');
         if (!component.source.startsWith('#')) {
@@ -70,51 +76,38 @@ export const selectRuntimeModules = async ({
 };
 
 // Match native module URL resolution including the generated minified family
-export const resolveRuntimeModuleUrl = (entryUrl, path, preserveInstance = true) => {
+export const resolveRuntimeModuleUrl = (entryUrl, path) => {
     const relativeEntry = !/^[a-z][a-z\d+.-]*:/i.test(entryUrl),
         entry = new URL(entryUrl, 'https://acl.invalid/');
     if (!/\/(?:index|core)(?:\.min)?\.js$/.test(entry.pathname))
         throw new TypeError('Runtime entryUrl must point to index(.min).js or core(.min).js');
     const url = new URL(entry.pathname.endsWith('.min.js') ? path.replace(/\.js$/, '.min.js') : path, entry);
-    if (preserveInstance && entry.searchParams.has('acl-instance'))
+    if (url.pathname === entry.pathname && entry.searchParams.has('acl-instance'))
         url.searchParams.set('acl-instance', entry.searchParams.get('acl-instance'));
     return relativeEntry ? `${url.pathname}${url.search}` : url.href;
 };
 
-// Expand actual URL identities including edges that intentionally share modules across instances
-export const resolveRuntimeModuleRecords = async (entryUrl, paths) => {
-    const graph = JSON.parse(await readFile(new URL('../dist/module-graph.json', import.meta.url), 'utf8')),
-        selected = new Set(paths),
-        records = new Map();
-    // Resolve the queued operation and release its resources
-
-    const visit = (path, instance) => {
-        const url = resolveRuntimeModuleUrl(entryUrl, path, instance);
-        if (records.has(url)) return;
-        records.set(url, {
+// The graph closure already deduplicates paths and includes every eager dependency
+const resolveRecords = (entryUrl, paths) =>
+    paths
+        .map((path) => ({
             path,
-            url,
-        });
-        const node = graph.nodes[path];
-        // Resolve the queued operation and release its resources
-        // Process the pending work in deterministic order
-        for (const child of [...node.eager, ...node.deferred.filter((target) => selected.has(target))])
-            visit(child, instance && node.instanceEdges.includes(child));
-    };
-    visit(
-        /\/core(?:\.min)?\.js$/.test(new URL(entryUrl, 'https://acl.invalid/').pathname) ? 'core.js' : 'index.js',
-        true,
-    );
-    // Process the pending work in deterministic order
-    for (const path of paths) if (![...records.values()].some((record) => record.path === path)) visit(path, false);
-    return [...records.values()].sort((a, b) => a.url.localeCompare(b.url));
-};
+            url: resolveRuntimeModuleUrl(entryUrl, path),
+        }))
+        .sort((a, b) => a.url.localeCompare(b.url));
+
+// A separate path selection can omit the public entry or its eager dependencies
+export const resolveRuntimeModuleRecords = async (entryUrl, paths) =>
+    resolveRecords(entryUrl, moduleClosure(await readGraph(), [entryPath(entryUrl), ...paths]));
+
+// Use the same selection for both preload and offline builds
+export const selectRuntimeModuleRecords = async (options) =>
+    resolveRecords(options.entryUrl, await selectRuntimeModules(options));
 
 // Produce explicit dependency hints without fetching or evaluating runtime capabilities
 export const generateModulePreloads = async (options) => {
-    // Resolve the queued operation and release its resources
-    const paths = await selectRuntimeModules(options),
-        records = await resolveRuntimeModuleRecords(options.entryUrl, paths),
+    // Keep the sorted delivery order in the emitted preload links
+    const records = await selectRuntimeModuleRecords(options),
         urls = records.map((record) => record.url),
         // Resolve the queued operation and release its resources
         escape = (value) => value.replaceAll('&', '&amp;').replaceAll('"', '&quot;').replaceAll('<', '&lt;');

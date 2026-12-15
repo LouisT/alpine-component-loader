@@ -1,37 +1,41 @@
 # Lifecycle, events, and dynamic components
 
-Components own requests, assets, Alpine trees, timers, subscriptions, persistence, events, and hook cleanup. New
-generations supersede old work; teardown releases ownership once.
+A component manages its requests, assets, Alpine tree, timers, subscriptions, and hook cleanup. When you reload it, a
+new load replaces the previous work. Use [events](#compatibility-and-acl-events) to follow a host and
+[hooks](#hooks-and-owned-cleanup) to attach resources to its lifetime.
 
 ## Lifecycle states
 
-A host moves through these internal states:
+| State         | What it means                                                  |
+| ------------- | -------------------------------------------------------------- |
+| `idle`        | The host has no active load.                                   |
+| `deferred`    | Loading or hydration is waiting for its trigger.               |
+| `loading`     | ACL is preparing content and initializing the host.            |
+| `ready`       | The component has initialized, possibly with fallback content. |
+| `deactivated` | The host disconnected. A retained host can become ready again. |
+| `destroyed`   | Final teardown released the host's resources.                  |
 
-```text
-idle → deferred/loading → ready → deactivated → destroyed
-```
-
-`loading="lazy"` defers work until intersection, while `loading="idle"` schedules it for idle time. Loading and deferred
-hosts expose `aria-busy="true"`; ready, deactivated, and destroyed hosts do not.
+Eager loading can skip `deferred`. `loading="lazy"` waits for intersection and `loading="idle"` waits for idle time.
+Only deferred and loading hosts expose `aria-busy="true"`. Treat the state names as internal implementation details.
 
 ## Inline-template discovery lifecycle
 
 Root `start()` scans existing declarative templates. `observeTemplates()` handles later definitions.
 
-[Core](core.md) needs explicit template/built-in registration. Startup completes registration; `loaded` and hydration
+[Core](core.md) needs explicit template/built-in registration. Startup completes registration. `loaded` and hydration
 events mark initialization. Optional [polyfills](polyfills.md) gate registration without changing events.
 
 `/auto` observes before scanning to catch startup-time insertions. Set
-`window.AlpineComponentLoaderConfig.observeTemplates = false` to retain only scanning; `autoStart: false` disables both.
+`window.AlpineComponentLoaderConfig.observeTemplates = false` to retain only scanning. `autoStart: false` disables both.
 
-One template observer is active per loader. Replacement cleanup releases only its own observer;
+One template observer is active per loader. Replacement cleanup releases only its own observer.
 `stopObservingTemplates()` releases the current one. Failures emit phase `template-observer` without unhandled
 rejections.
 
 ## Progressive SSR hydration
 
-Progressive hydration needs valid SSR markup and an exact `data-acl-revision` match. Client-only or stale hosts use
-normal `loading`.
+Progressive hydration needs valid [server-rendered markup](ssr.md) and an exact `data-acl-revision` match. Replace
+`sha256-…` with the revision from your component manifest. Client-only or stale hosts use normal `loading`.
 
 ```js
 await AlpineComponentLoader.define('account-card', '/components/account-card.html', {
@@ -41,7 +45,7 @@ await AlpineComponentLoader.define('account-card', '/components/account-card.htm
 });
 ```
 
-The server may override a manifest default for one render:
+To override the manifest default for a single render, pass a value on the server.
 
 ```js
 const html = await renderer.render('account-card', {
@@ -56,13 +60,13 @@ const html = await renderer.render('account-card', {
 | `eager`        | Hydrate immediately.                                                         |
 | `visible`      | First intersection with a `100px` root margin.                               |
 | `idle`         | `requestIdleCallback` with a bounded timeout fallback.                       |
-| `interaction`  | First pointer hover, touch start, or focus entry; the event is not replayed. |
+| `interaction`  | First pointer hover, touch start, or focus entry. The event is not replayed. |
 | `media`        | First match of `hydrateMedia` or the host `hydrate-media` attribute.         |
 
 `data-acl-hydration-state` is `deferred`, `hydrating`, `hydrated`, or `error`. Hydration triggers release resources on
 completion, disconnect, reload, or disposal.
 
-Listen for public events rather than depending on private state:
+Use public events to track the component without reading its private state.
 
 ```js
 const card = document.querySelector('profile-card');
@@ -102,7 +106,7 @@ hooks are `beforeFetch` and `afterFetch`. Development state preservation uses `c
 | `captureState` | A preserving reload is about to replace the rendered template.          |
 | `restoreState` | The replacement has mounted and built-in state restoration is complete. |
 
-Async lifecycle hooks may return cleanup, owned until reload/destruction:
+An async lifecycle hook can return a cleanup function that ACL keeps until reload or destruction.
 
 ```js
 AlpineComponentLoader.define('profile-card', '/components/profile-card.html', {
@@ -129,38 +133,45 @@ AlpineComponentLoader.define('profile-card', '/components/profile-card.html', {
 });
 ```
 
-`updated` follows ready-state attribute changes. Keep-alive reconnects emit `activated`/`deactivated`. `unmounted`
-precedes persistence/Alpine release and final cleanup.
+`updated` follows ready-state attribute changes. Retained hosts run `deactivated` on detachment and `activated` on
+reconnection. `unmounted` precedes persistence/Alpine release and final cleanup.
 
 Hook failures emit `acl:error` with `ACL_HOOK_FAILED`, phase `hook`. Notification hooks such as `updated` do not
 interrupt attribute handling.
 
-Lifecycle contexts include `el`, `root`, and `props`; `updated` adds `name`, `oldVal`, and `newVal`. Fetch contexts add
-`$el`, `$root`, and `$props` aliases. Preservation hooks receive `reason`; `restoreState` takes the snapshot first.
+Lifecycle contexts include `el`, `root`, and `props`. `updated` adds `name`, `oldVal`, and `newVal`. Fetch contexts add
+`$el`, `$root`, and `$props` aliases. Preservation hooks receive `reason`. `restoreState` takes the snapshot first.
 
 ## Compatibility and ACL events
 
-Successful loads emit compatibility `mount` and `loaded` events in addition to namespaced lifecycle events:
+For a normal successful load, ACL initializes Alpine, dispatches `mount`, awaits the `mounted` hook, dispatches
+`loaded`, then awaits the `loaded` hook. A successful fallback also dispatches `loaded`. Inspect `event.detail.fallback`
+on `acl:loadend` to distinguish fallback content from a normal render.
+
+To check ordering in your application, attach listeners before inserting the host and log the same event names inside
+the hooks. For nested components, check `event.target` so a child's bubbling event doesn't signal readiness for its
+parent.
 
 ```js
 card.addEventListener('loaded', (event) => {
+    if (event.target !== card) return;
     console.log('Props are ready', event.detail.props);
 });
 ```
 
-Common namespaced events include:
+### Event reference
 
 | Event                                                              | Dispatch target           | Meaning                                                                                   |
 | ------------------------------------------------------------------ | ------------------------- | ----------------------------------------------------------------------------------------- |
 | `mount`                                                            | Component host            | Compatibility event after Alpine initialization.                                          |
-| `loaded`                                                           | Component host            | Compatibility event after the loaded hook.                                                |
+| `loaded`                                                           | Component host            | Compatibility event before ACL invokes the `loaded` hook.                                 |
 | `acl:loadstart`                                                    | Component host            | A component generation started.                                                           |
 | `acl:loadend`                                                      | Component host            | A load completed, fell back, failed, or was canceled.                                     |
 | `acl:error`                                                        | Component or dynamic host | Typed template, fetch, hook, persistence, sanitizer, asset, hydration, or switch failure. |
 | `acl:cachehit`                                                     | Component host            | A shared data response was used.                                                          |
 | `acl:cacheevict`                                                   | `document`                | A template entry expired, exceeded capacity, was superseded, or was reclaimed for quota.  |
 | `acl:revalidated`                                                  | Component host            | A stale-while-revalidate data refresh arrived.                                            |
-| `acl:hydrationstart` / `acl:hydrationend` / `acl:hydrationerror`   | Component host            | Declarative Shadow DOM adoption lifecycle.                                                |
+| `acl:hydrationstart` / `acl:hydrationend` / `acl:hydrationerror`   | Component host            | Hydration began, finished, or failed.                                                     |
 | `acl:boundary-error` / `acl:boundary-retry` / `acl:boundary-reset` | `<acl-boundary>`          | Nearest-boundary failure ownership and recovery.                                          |
 | `acl:dev-reload-start` / `acl:dev-reload-end`                      | Component host            | A targeted preserving reload began or ended.                                              |
 | `acl:dev-reload`                                                   | `window`                  | Aggregate development-client reload result.                                               |
@@ -168,46 +179,48 @@ Common namespaced events include:
 | `acl:a11y`                                                         | Audited component         | Optional accessibility result.                                                            |
 | `acl:offline-registered` / `acl:offline-updatefound`               | `window`                  | Offline worker registration or update discovery.                                          |
 
-Component detail contains `component`, `tagName`, `props`, `timestamp`, and phase fields. Observability delivers
-corresponding unprefixed record types through `subscribe()`.
+The compatibility events `mount` and `loaded` carry `{ props }`. Structured component lifecycle detail contains
+`component`, `tagName`, `props`, `timestamp`, and phase fields. Observability delivers corresponding unprefixed record
+types through `subscribe()`.
 
 Use `{ once: true }` for one-time readiness work and remove long-lived application listeners during route teardown.
 
 ## Emit and forward events
 
-Use `$emit` for the public component event:
+Emit a public event with `$emit`.
 
 ```html
-<button type="button" @click="$props.$emit('profile-follow', { id: $props.userId })">Follow</button>
+<button type="button" @click="$props.$emit('profile-follow', { id: $props.user })">Follow</button>
 ```
 
 `$emit(name, detail)` dispatches from the component host with `bubbles: true` and `composed: true`, so no forwarding
 rule is needed.
 
-Native composed events already cross a shadow boundary. For an application event that does not, configure `events` with
-a `forward` name or source/target mapping:
+Native composed events already cross a shadow boundary. To forward other application events, set `events` with a
+`forward` name or a source and target mapping.
 
 ```js
 AlpineComponentLoader.define('profile-card', '/components/profile-card.html', {
     shadow: true,
-    attributes: { userId: String },
+    attributes: { user: String },
     events: {
         forward: ['profile-follow', { from: 'internal-select', as: 'profile-select', bubbles: true, composed: true }],
     },
 });
 ```
 
-Inside the shadow template:
+For example, dispatch a bubbling, non-composed event inside the shadow template. The root listener forwards it as
+`profile-select` on the host.
 
 ```html
-<button x-data="{ props: $el.$props }" type="button" @click="$dispatch('profile-follow', { id: props.userId })">
-    Follow
-</button>
+<button type="button" @click="$el.dispatchEvent(new CustomEvent('internal-select', {
+    bubbles: true, composed: false, detail: { id: $props.user }
+}))">Select</button>
 ```
 
-The host redispatches original detail as a `CustomEvent`. Reload replaces forwarding listeners; teardown removes them.
+The host redispatches original detail as a `CustomEvent`. Reload replaces forwarding listeners. Teardown removes them.
 
-The declarative proxy accepts the same rules as strict JSON:
+In the declarative proxy, encode these rules as strict JSON.
 
 ```html
 <acl-component
@@ -224,11 +237,10 @@ The declarative proxy accepts the same rules as strict JSON:
 Strings preserve names and default `bubbles`/`composed` to true. Mappings require `from` and may change `as`, `bubbles`,
 or `composed`. Avoid forwarding already-composed events under the same name, which duplicates delivery.
 
-`events.forward` accepts event names or mapping rules.
-
 ## Cancel, retry, and reload
 
-Component hosts expose explicit lifecycle controls:
+Choose the operation that matches the problem. Call `cancel()` when work is no longer needed, `retry()` for the current
+data request, or `reload()` to rebuild the component. The calls below are independent examples.
 
 ```js
 const card = document.querySelector('profile-card');
@@ -255,33 +267,32 @@ await card.reload({
 - `reload()` cancels stale work, optionally clears caches, tears down the current Alpine tree and cleanups, and loads a
   new generation.
 
-Preserving reloads capture props, form values, selection, focus, and scroll. Capture application-specific state with
-hooks:
+Preserving reloads capture props, form values, selection, focus, and scroll. Use hooks to preserve any additional
+application state.
 
 ```js
-hooks: {
+const hooks = {
     captureState({ el, reason }) {
         return { selectedTab: el.$props.selectedTab, reason };
     },
     restoreState(snapshot, { props }) {
         props.selectedTab = snapshot?.selectedTab ?? 'overview';
     },
-}
+};
 ```
 
-DOM controls are matched across replacement markup by `data-acl-preserve-key`, then a unique `id`, a unique `name`, and
-finally their DOM path:
+ACL matches controls by `data-acl-preserve-key` first, then by unique `id`, unique `name`, and finally DOM path.
 
 ```html
 <textarea data-acl-preserve-key="draft"></textarea>
 ```
 
-Use stable preservation keys. Hooks run only for `preserveState: true`; failed restoration reports
+Use stable preservation keys. Hooks run only for `preserveState: true`. Failed restoration reports
 `ACL_HMR_RESTORE_FAILED` and retries without preservation.
 
 ## Error boundaries
 
-`<acl-boundary>` is discovered lazily or can be registered explicitly with `registerErrorBoundary()`:
+You can let ACL discover `<acl-boundary>` lazily or call `registerErrorBoundary()` yourself.
 
 ```html
 <acl-boundary>
@@ -294,7 +305,7 @@ The nearest boundary catches descendant `acl:error` and swaps its default slot f
 `error`, `errors`, `reset()`, and async `retry()`. Retry reloads failed connected hosts and restores content when all
 are ready. Missing authored fallbacks use an accessible retry UI.
 
-Application controls can use the same recovery surface:
+The same recovery methods work in application controls.
 
 ```js
 const boundary = document.querySelector('acl-boundary');
@@ -306,15 +317,15 @@ boundary.addEventListener('acl:boundary-retry', (event) => {
     console.info('Retry result', event.detail);
 });
 
-await boundary.retry();
-boundary.reset();
+// In a retry handler, await boundary.retry().
+// To dismiss the error without retrying, call boundary.reset().
 ```
 
-`reset()` clears boundary state only; `retry()` reloads failed hosts first.
+`reset()` clears boundary state only. `retry()` reloads failed hosts first.
 
 ## Form-associated components
 
-Opt in per definition so only selected custom-element constructors declare `static formAssociated`:
+Enable form association per definition. Only the selected constructors declare `static formAssociated`.
 
 ```js
 await AlpineComponentLoader.define('quantity-field', '/components/quantity-field.html', {
@@ -339,7 +350,7 @@ Mapped props control form value, restoration, and disabled state. Hosts expose r
 `$props.$form` provides `form`, `labels`, `setValue(value, state)`, `setValidity()`, `checkValidity()`, and
 `reportValidity()`. `setValue()` corresponds to host `setFormValue()`.
 
-Use it like an ordinary successful form control:
+Use the component as a form control with a name and value.
 
 ```html
 <form id="order">
@@ -356,6 +367,9 @@ Use it like an ordinary successful form control:
 <button type="button" @click="$props.quantity += 1">+</button>
 ```
 
+After the host loads, change the quantity and check `new FormData(document.querySelector('#order')).get('quantity')` in
+the console. The submitted value should follow the control.
+
 For custom validation, call `setValidity(flags, message, anchor)` through the host or `$props.$form`, then let the form
 invoke `checkValidity()`/`reportValidity()` normally.
 
@@ -364,15 +378,15 @@ callbacks cannot be fully emulated.
 
 ## Dynamic components
 
-`<acl-dynamic>` renders a registered component named by `is`:
+Set `is` on `<acl-dynamic>` to the name of a registered component.
 
 ```html
-<acl-dynamic is="profile-card" user-id="user-1" transition="fade" transition-duration="180"></acl-dynamic>
+<acl-dynamic is="profile-card" user="user-1" transition="fade" transition-duration="180"></acl-dynamic>
 ```
 
 Changing `is` switches the active registered component.
 
-Supported transition values are `auto`, `none`, `fade`, `view`, `scale`, `slide-left`, `slide-right`, and `blur`:
+Choose from `auto`, `none`, `fade`, `view`, `scale`, `slide-left`, `slide-right`, or `blur`.
 
 ```js
 const outlet = document.querySelector('acl-dynamic');
@@ -381,7 +395,7 @@ outlet.setAttribute('is', 'account-settings');
 
 | Attribute             | Default                     | Purpose                                                                          |
 | --------------------- | --------------------------- | -------------------------------------------------------------------------------- |
-| `is`                  | none                        | Registered target tag; removing it destroys active and cached children.          |
+| `is`                  | none                        | Registered target tag. Removing it destroys active and cached children.          |
 | `keep-alive`          | absent                      | Retain inactive children.                                                        |
 | `keep-alive-max`      | global `keepAliveMax`       | Maximum inactive entries with least-recently-used eviction.                      |
 | `transition`          | global `dynamicTransition`  | `auto`, `view`, `fade`, `scale`, `slide-left`, `slide-right`, `blur`, or `none`. |
@@ -390,7 +404,7 @@ outlet.setAttribute('is', 'account-settings');
 Public attributes mirror to active/cached children. Controls `is`, `keep-alive`, `keep-alive-max`, `transition`,
 `transition-duration`, and internal markers are not forwarded.
 
-`auto` uses View Transitions or bounded CSS fallback; reduced motion disables animation. Superseded switches cancel
+`auto` uses View Transitions or bounded CSS fallback. Reduced motion disables animation. Superseded switches cancel
 frames/timers and restore authored styles. Focus moves from the outgoing host to incoming autofocus or the first
 focusable control.
 
@@ -399,18 +413,18 @@ The target must already be registered. Invalid or missing targets emit `acl:erro
 
 ## Keep-alive behavior
 
-Add `keep-alive` to cache inactive dynamic children:
+Cache inactive dynamic children with `keep-alive`.
 
 ```html
 <acl-dynamic is="profile-card" keep-alive keep-alive-max="3"></acl-dynamic>
 ```
 
-Inactive children pause polling/slot observation and emit `deactivated`; reconnection resumes resources and emits
-`activated`. The bounded LRU cache destroys evictions and all children on host disconnect.
+Inactive children pause polling and slot observation and run the `deactivated` hook. Reconnection resumes resources and
+runs `activated`. The bounded LRU cache destroys evictions and all children on host disconnect.
 
 Set finite `keep-alive-max` or global `keepAliveMax` for bounded retention. `Infinity` is supported.
 
-An ordinary registered component can also retain its initialized Alpine state across removal:
+A registered component can also keep its initialized Alpine state when removed from the DOM.
 
 ```js
 const panel = document.querySelector('account-panel');
@@ -421,19 +435,21 @@ panel.remove();
 document.body.appendChild(panel);
 ```
 
-Detachment pauses polling and Light DOM slot observation and calls `deactivated`; reattachment resumes owned resources
+Detachment pauses polling and Light DOM slot observation and calls `deactivated`. Reattachment resumes owned resources
 and calls `activated`.
 
 ## Development server and targeted HMR
 
-The dev server injects EventSource, invalidates changed templates once, and preserves matching live hosts, including
-open Shadow Roots:
+For hot module replacement (HMR), run the [installed CLI](../README.md#package-and-cli-installation) from the directory
+containing `public/`. The development server injects an EventSource client, invalidates changed templates once, and
+updates matching hosts, including those with open shadow roots. Try the [HMR example](../examples/hmr/README.md) to
+verify state preservation.
 
 ```bash
 npx alpine-component-loader serve ./public --host 127.0.0.1 --port 4173
 ```
 
-Integrate those operations with another server through the public development entry:
+To integrate a different server, import the public development entry.
 
 ```js
 import { connectACLDevServer, reloadChangedTemplates } from 'alpine-component-loader/dev';
@@ -458,7 +474,7 @@ page fallback when no hosts match. `eventSource` becomes `null` after `close()`.
 
 ## Teardown guarantees
 
-Disconnect delays destruction briefly to permit DOM moves. Final teardown:
+Disconnect delays destruction briefly to permit DOM moves. Once the delay expires, ACL performs the following cleanup.
 
 - Cancels deferred, template, asset, Alpine-wait, and data work.
 - Stops polling and detaches visibility/network/intersection signals.

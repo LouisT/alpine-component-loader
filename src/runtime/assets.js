@@ -27,9 +27,6 @@ export const findExternalStyle = (url) => {
     );
 };
 
-// Report whether a matching global stylesheet is already present
-export const hasExternalStyle = (url) => Boolean(findExternalStyle(url));
-
 // Find an existing global script by either its normalized or authored URL
 export const findExternalScript = (url) => {
     const normalized = normalizeAssetUrl(url);
@@ -40,9 +37,6 @@ export const findExternalScript = (url) => {
         ) || null
     );
 };
-
-// Report whether a matching global script is already present
-export const hasExternalScript = (url) => Boolean(findExternalScript(url));
 
 // Convert string or object asset input into one validated descriptor shape
 export const normalizeAssetDescriptor = (entry, type) => {

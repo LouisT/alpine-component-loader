@@ -1,5 +1,7 @@
+import { browserPackageEntries } from './browser-entries.mjs';
 import { generateModulePreloads } from './module-preloads.mjs';
-import { cp, mkdir, readFile, stat } from 'node:fs/promises';
+import { statIfPresent } from './file-writer.mjs';
+import { cp, mkdir, readFile } from 'node:fs/promises';
 import { dirname, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { generateContractArtifacts } from './contract-generator.mjs';
@@ -12,32 +14,14 @@ const packageRoot = resolve(dirname(fileURLToPath(import.meta.url)), '..'),
     packageVersion = packageJson.version,
     virtualClient = '\0virtual:alpine-component-loader/client',
     virtualRoutes = '\0virtual:alpine-component-loader/routes',
-    publicEntries = Object.freeze({
-        'alpine-component-loader': 'index.js',
-        'alpine-component-loader/core': 'core.js',
-        'alpine-component-loader/polyfills': 'polyfills.js',
-        'alpine-component-loader/auto': 'auto.js',
-        'alpine-component-loader/dev': 'dev.js',
-        'alpine-component-loader/debugger': 'debugger.js',
-        'alpine-component-loader/offline': 'offline.js',
-        'alpine-component-loader/a11y': 'a11y.js',
-        'alpine-component-loader/a11y-scanner': 'a11y-scanner.js',
-        'alpine-component-loader/observability-exporters': 'observability-exporters.js',
-        'alpine-component-loader/testing': 'testing.js',
-        'alpine-component-loader/testing/playwright': 'testing-playwright.js',
-        'alpine-component-loader/testing/vitest': 'testing-vitest.js',
-    });
-
-const exists = // Run this operation
-    async (path) => {
-        // Process try
-        try {
-            return await stat(path);
-        } catch (error) {
-            if (error?.code === 'ENOENT') return null;
-            throw error;
-        }
-    };
+    publicEntries = Object.freeze(
+        Object.fromEntries(
+            browserPackageEntries(packageJson, {
+                first: ['.', 'core', 'polyfills'],
+                last: ['testing'],
+            }),
+        ),
+    );
 
 const joinUrl = // Run this operation
     (...parts) => {
@@ -98,7 +82,7 @@ const createStaticMiddleware =
         const relativePath = decodeURIComponent(pathname.slice(matchedPrefix.length)).replace(/^\/+/, ''),
             candidate = resolve(root, relativePath);
         if (candidate !== root && !candidate.startsWith(`${root}${sep}`)) return next();
-        const info = await exists(candidate);
+        const info = await statIfPresent(candidate);
         if (!info?.isFile()) return next();
         response.statusCode = 200;
         response.setHeader('Content-Type', contentType(candidate));
@@ -354,7 +338,7 @@ export default registerRoute;
                         recursive: true,
                         force: true,
                     });
-                if (project.routes?.outDir && (await exists(project.routes.outDir)))
+                if (project.routes?.outDir && (await statIfPresent(project.routes.outDir)))
                     await cp(project.routes.outDir, resolve(outputRoot, options.routeDirectory), {
                         recursive: true,
                         force: true,

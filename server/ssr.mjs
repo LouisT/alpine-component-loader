@@ -13,7 +13,7 @@ import { normalizeManifest } from '../dist/runtime/registry.js';
 import { isExecutableUrl } from '../dist/runtime/rendering.js';
 import { loadOptionalDependency } from './optional-dependency.mjs';
 
-const { parseFragment, serialize, serializeOuter } = await loadOptionalDependency('parse5', 'server-side rendering');
+const { parseFragment, serialize } = await loadOptionalDependency('parse5', 'server-side rendering');
 
 const URL_ATTRIBUTES = new Set(['href', 'src', 'xlink:href', 'action', 'formaction', 'poster', 'data']),
     FORBIDDEN_ATTRIBUTES = new Set(['data-acl-ssr', 'data-acl-revision', 'shadowrootmode', 'shadowrootserializable']),
@@ -348,7 +348,25 @@ const normalizeDataPolicy = // Run this operation
         return normalized;
     };
 
-const resolvePolicyData = // Run this operation
+// Keep cancellation and the timeout active through body consumption for one redirect hop
+const requestDeadline = (parent, timeout, message) => {
+    // Relay parent cancellation with its original reason and give timeouts their own reason
+    const controller = new AbortController(),
+        timer = setTimeout(() => controller.abort(new DOMException(message, 'AbortError')), timeout),
+        abort = () => controller.abort(parent.reason);
+    if (parent?.aborted) abort();
+    else parent?.addEventListener('abort', abort, { once: true });
+    return {
+        signal: controller.signal,
+        // Release the caller's listener even on a failed or redirected fetch
+        release() {
+            clearTimeout(timer);
+            parent?.removeEventListener('abort', abort);
+        },
+    };
+};
+
+const resolvePolicyData = // Resolve data under the configured server policy
     async (policy, definition, context) => {
         const configured = definition.options?.data;
         if (!policy || !configured?.src) return undefined;
@@ -440,16 +458,7 @@ const resolvePolicyData = // Run this operation
         // Process for
         for (let redirects = 0; redirects <= policy.maxRedirects; redirects++) {
             await validateRemoteUrl(url);
-            const controller = new AbortController(),
-                timer = setTimeout(
-                    // Run this operation
-                    () => controller.abort(new DOMException('Data timeout', 'AbortError')),
-                    policy.timeout,
-                ),
-                // Resolve this operation and preserve independent ownership
-                abort = () => controller.abort(context.signal.reason);
-            if (context.signal?.aborted) abort();
-            else context.signal?.addEventListener('abort', abort, { once: true });
+            const request = requestDeadline(context.signal, policy.timeout, 'Data timeout');
             // Process try
             try {
                 const response = await withSignal(
@@ -457,9 +466,9 @@ const resolvePolicyData = // Run this operation
                         // Configure this value
                         ...options,
                         redirect: 'manual',
-                        signal: controller.signal,
+                        signal: request.signal,
                     }),
-                    controller.signal,
+                    request.signal,
                 );
                 if ([301, 302, 303, 307, 308].includes(response.status)) {
                     const location = response.headers.get('location');
@@ -497,12 +506,7 @@ const resolvePolicyData = // Run this operation
                 const contentType = (response.headers.get('content-type') || '').toLowerCase();
                 if (!contentType.includes('application/json') && !/application\/[a-z0-9.+-]+\+json\b/.test(contentType))
                     throw new TypeError('[ACL SSR] Data request did not return JSON.');
-                const text = await readResponseText(
-                    response,
-                    policy.maxResponseBytes,
-                    'Data response',
-                    controller.signal,
-                );
+                const text = await readResponseText(response, policy.maxResponseBytes, 'Data response', request.signal);
                 let parsed;
                 // Process try
                 try {
@@ -512,8 +516,7 @@ const resolvePolicyData = // Run this operation
                 }
                 return parsed;
             } finally {
-                clearTimeout(timer);
-                context.signal?.removeEventListener('abort', abort);
+                request.release();
             }
         }
         throw new TypeError('[ACL SSR] Data redirect limit exceeded.');
@@ -567,23 +570,15 @@ export const createSSRRenderer = ({
         // Iterate over the indexed values
         for (let redirects = 0; redirects <= maxRedirects; redirects++) {
             await validateRemoteUrl(url, { allowPrivate: Boolean(customFetch || resolver) });
-            const controller = new AbortController(),
-                timer = setTimeout(() => {
-                    // Abort remote template reads at the configured deadline
-                    controller.abort(new DOMException('Template timeout', 'AbortError'));
-                }, timeout),
-                // Resolve this operation and preserve independent ownership
-                abort = () => controller.abort(signal.reason);
-            if (signal?.aborted) abort();
-            else signal?.addEventListener('abort', abort, { once: true });
+            const request = requestDeadline(signal, timeout, 'Template timeout');
             // Guard the fetch remote operation against runtime failures
             try {
                 const response = await withSignal(
                     fetchImpl(url, {
                         redirect: 'manual',
-                        signal: controller.signal,
+                        signal: request.signal,
                     }),
-                    controller.signal,
+                    request.signal,
                 );
                 if ([301, 302, 303, 307, 308].includes(response.status)) {
                     const location = response.headers.get('location');
@@ -597,10 +592,9 @@ export const createSSRRenderer = ({
                 }
                 if (!response.ok)
                     throw new TypeError(`[ACL SSR] Template request failed with HTTP ${response.status}.`);
-                return await readResponseText(response, maxTemplateBytes, 'Template', controller.signal);
+                return await readResponseText(response, maxTemplateBytes, 'Template', request.signal);
             } finally {
-                clearTimeout(timer);
-                signal?.removeEventListener('abort', abort);
+                request.release();
             }
         }
         throw new TypeError('[ACL SSR] Template redirect limit exceeded.');

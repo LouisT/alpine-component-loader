@@ -600,9 +600,3 @@ export const runAccessibilityAudit = async ({
         }
     }
 };
-
-export default {
-    // Expose the formatter separately for CI integrations
-    formatAuditReport,
-    runAccessibilityAudit,
-};

@@ -1,12 +1,10 @@
 import { createHash } from 'node:crypto';
-import { readFile, readdir, stat } from 'node:fs/promises';
+import { readFile, readdir } from 'node:fs/promises';
 import { basename, dirname, extname, relative, resolve, sep } from 'node:path';
 import { normalizeManifest } from '../dist/runtime/registry.js';
 import { validateCustomElementName } from '../dist/runtime/config.js';
 import { inspectComponentTemplate } from './template-inspector.mjs';
-import { writeProjectFile } from './file-writer.mjs';
-
-export { writeProjectFile } from './file-writer.mjs';
+import { statIfPresent, writeProjectFile } from './file-writer.mjs';
 
 const toPosixPath = (value) => {
         // Run the to posix path operation
@@ -24,16 +22,6 @@ const toPosixPath = (value) => {
             message,
         };
     };
-
-const pathExists = async (path) => {
-    // Run the path exists operation
-    try {
-        return await stat(path);
-    } catch (error) {
-        if (error?.code === 'ENOENT') return null;
-        throw error;
-    }
-};
 
 const walkHtmlFiles = async (directory) => {
     // Walk html files
@@ -101,7 +89,7 @@ export const normalizeComponentSidecar = (sidecar, tagName = null) => {
 // Run this operation
 const loadComponentSidecar = async (file, tagName) => {
     const path = sidecarPathFor(file);
-    if (!(await pathExists(path))) return null;
+    if (!(await statIfPresent(path))) return null;
     const value = normalizeComponentSidecar(JSON.parse(await readFile(path, 'utf8')), tagName);
     return {
         path,
@@ -364,7 +352,7 @@ export const generateComponentManifest = async ({
     let manifest = generated,
         warnings = [],
         previous = null;
-    if (update && (await pathExists(outFile))) {
+    if (update && (await statIfPresent(outFile))) {
         previous = JSON.parse(await readFile(outFile, 'utf8'));
         ({ manifest, warnings } = mergeGeneratedManifest(previous, generated, records, { prune }));
     }
@@ -451,7 +439,7 @@ export const initializeComponent = async ({
         ];
     let manifest = null;
     if (manifestFile) {
-        const existing = await pathExists(manifestFile);
+        const existing = await statIfPresent(manifestFile);
         manifest = existing
             ? JSON.parse(await readFile(manifestFile, 'utf8'))
             : {
@@ -541,7 +529,7 @@ const validateTemplateFiles = async (directory) => {
             }
         }
         const sidecarPath = sidecarPathFor(file);
-        if (await pathExists(sidecarPath)) {
+        if (await statIfPresent(sidecarPath)) {
             // Guard sidecar parsing so directory validation can report every file
             try {
                 normalizeComponentSidecar(JSON.parse(await readFile(sidecarPath, 'utf8')), componentTagFromPath(file));
@@ -555,7 +543,7 @@ const validateTemplateFiles = async (directory) => {
 
 // Validate a manifest or a component directory without modifying project files
 export const validateProject = async (target) => {
-    const targetInfo = await pathExists(target);
+    const targetInfo = await statIfPresent(target);
     if (!targetInfo)
         return {
             valid: false,
@@ -565,7 +553,7 @@ export const validateProject = async (target) => {
     if (targetInfo.isDirectory()) {
         diagnostics.push(...(await validateTemplateFiles(target)));
         const manifestFile = resolve(target, 'acl-manifest.json');
-        if (await pathExists(manifestFile)) {
+        if (await statIfPresent(manifestFile)) {
             const nested = await validateProject(manifestFile);
             diagnostics.push(...nested.diagnostics);
         }
@@ -582,7 +570,7 @@ export const validateProject = async (target) => {
                     !/^(?:[A-Za-z][A-Za-z\d+.-]*:|\/|#)/.test(definition.source)
                 ) {
                     const sourcePath = resolve(dirname(target), manifest.basePath || '', definition.source);
-                    if (!(await pathExists(sourcePath)))
+                    if (!(await statIfPresent(sourcePath)))
                         diagnostics.push(
                             diagnostic(
                                 'ACL_SOURCE_NOT_FOUND',

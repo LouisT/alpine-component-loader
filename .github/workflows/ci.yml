@@ -99,6 +99,15 @@ jobs:
         timeout-minutes: 5
       - run: npm run test:types
 
+      # Install development tools on current Node before checking ESM loading on early Node 22.
+      - uses: actions/setup-node@v7.0.0
+        if: matrix.node == 22
+        with:
+          node-version: 22.3.0
+      - name: Check inline HMR without CommonJS loading of ESM
+        if: matrix.node == 22
+        run: node --test --test-name-pattern="^inline template inspection" tests/unit/dev-server.test.js
+
   browsers:
     runs-on: ubuntu-latest
     timeout-minutes: 20
@@ -117,8 +126,8 @@ jobs:
       - run: npm run playwright:install:ci -- ${{ matrix.browser }}
       - run: npx --no-install playwright test --project=${{ matrix.browser }}
 
-  release:
-    name: Release changed package version
+  site:
+    name: Build site for changed package version
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
     needs:
       - static
@@ -127,8 +136,10 @@ jobs:
       - node-compatibility
       - browsers
     runs-on: ubuntu-latest
-    permissions:
-      contents: write
+    timeout-minutes: 15
+    outputs:
+      tag: ${{ steps.version.outputs.tag }}
+      artifact-id: ${{ steps.site.outputs.artifact-id }}
     steps:
       - uses: actions/checkout@v7.0.1
         with:
@@ -158,16 +169,46 @@ jobs:
             process.stdout.write(readPackageVersion(await readFile('./package.json', 'utf8')));
           ")"
 
-          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
           echo "tag=v$VERSION" >> "$GITHUB_OUTPUT"
 
-      - name: Check release tag
+      - name: Stage all static examples
         if: steps.version_change.outputs.changed == 'true'
+        run: |
+          npm ci
+          npx --no-install playwright install-deps chromium
+          npm run stage
+
+      - name: Archive the contents of _site
+        if: steps.version_change.outputs.changed == 'true'
+        id: site
+        uses: actions/upload-artifact@v7.0.1
+        with:
+          name: acl-site-${{ steps.version.outputs.tag }}
+          path: _site/
+          if-no-files-found: error
+          overwrite: true
+
+  release:
+    name: Publish GitHub Release
+    needs: site
+    if: needs.site.outputs.tag != ''
+    runs-on: ubuntu-latest
+    permissions:
+      actions: read
+      contents: write
+    env:
+      TAG: ${{ needs.site.outputs.tag }}
+      ARCHIVE: acl-site-${{ needs.site.outputs.tag }}.zip
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          fetch-depth: 0
+
+      - name: Check release tag
         id: existing_tag
         shell: bash
         env:
           RELEASE_SHA: ${{ github.sha }}
-          TAG: ${{ steps.version.outputs.tag }}
         run: |
           if git show-ref --verify --quiet "refs/tags/$TAG"; then
             TAG_SHA="$(git rev-list -n 1 "$TAG")"
@@ -181,14 +222,39 @@ jobs:
             echo "exists=false" >> "$GITHUB_OUTPUT"
           fi
 
+      - name: Download and verify the site ZIP before tagging
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          ARTIFACT_ID: ${{ needs.site.outputs.artifact-id }}
+        run: |
+          gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/$ARTIFACT_ID/zip" > "$ARCHIVE"
+          unzip -tq "$ARCHIVE" index.html dist/index.min.js 'examples/*/index.html'
+
       - name: Create and push release tag
-        if: steps.version_change.outputs.changed == 'true' && steps.existing_tag.outputs.exists == 'false'
+        if: steps.existing_tag.outputs.exists == 'false'
         shell: bash
         env:
           RELEASE_SHA: ${{ github.sha }}
-          TAG: ${{ steps.version.outputs.tag }}
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git tag --annotate "$TAG" --message "Release $TAG" "$RELEASE_SHA"
           git push origin "refs/tags/$TAG"
+
+      - name: Publish release with the site ZIP
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if release="$(gh release view "$TAG" --json assets,isDraft)"; then
+            # Resume an interrupted release without replacing a completed upload.
+            if ! jq -e --arg name "$ARCHIVE" 'any(.assets[]; .name == $name and .state == "uploaded")' <<< "$release" > /dev/null; then
+              gh release upload "$TAG" "$ARCHIVE" --clobber
+            fi
+            if jq -e '.isDraft' <<< "$release" > /dev/null; then
+              gh release edit "$TAG" --draft=false
+            fi
+          else
+            gh release create "$TAG" "$ARCHIVE" --verify-tag --title "$TAG" --generate-notes
+          fi

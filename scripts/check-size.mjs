@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto';
 import { readFile, readdir } from 'node:fs/promises';
-import { dirname, extname, join, relative, resolve } from 'node:path';
+import { extname, join, relative, resolve } from 'node:path';
 import { builtinModules } from 'node:module';
 import { gzipSync, brotliCompressSync } from 'node:zlib';
 import { writeFile } from 'node:fs/promises';

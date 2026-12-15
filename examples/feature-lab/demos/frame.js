@@ -88,7 +88,7 @@ const loadAlpine = () =>
         const script = document.createElement('script');
         script.src = location.pathname.startsWith('/__acl_hmr/')
             ? '/__acl_hmr/alpine.js'
-            : 'https://cdn.jsdelivr.net/npm/alpinejs@3.17.4/dist/cdn.min.js';
+            : 'https://cdn.jsdelivr.net/npm/alpinejs@3.17.6/dist/cdn.min.js';
         script.onload = resolve;
         script.onerror = () => reject(new Error('Alpine could not load'));
         document.head.append(script);
@@ -99,7 +99,6 @@ const owner = async (config = {}) => {
         loader = createLoader
             ? createLoader({
                   config: {
-                      autoStart: false,
                       cacheTemplates: false,
                       ...config,
                   },
@@ -107,7 +106,6 @@ const owner = async (config = {}) => {
             : defaultLoader;
     if (!createLoader)
         loader.config({
-            autoStart: false,
             cacheTemplates: false,
             ...config,
         });
@@ -557,21 +555,24 @@ if (demo === 'polyfills') {
             });
         });
     } else if (demo === 'prefetch') {
-        const loader = await owner({
-            prefetchConcurrency: 4,
-            templateTimeout: 0,
-        });
+        const cap = 4,
+            loader = await owner({
+                prefetchConcurrency: cap,
+                templateTimeout: 0,
+            });
         let active = 0,
             peak = 0,
             order = [],
             pending = [],
-            controller;
+            controller,
+            atCapacity;
         window.fetch = async (url, options) => {
             // Track total transport admission across both speculative batches
             if (!String(url).includes('/demo-prefetch/')) return nativeFetch(url, options);
             active++;
             peak = Math.max(peak, active);
             order.push(new URL(url).pathname);
+            if (active === cap) atCapacity?.();
             // Release transport accounting on both completion and cancellation
             try {
                 await delay(600, options.signal);
@@ -593,24 +594,30 @@ if (demo === 'polyfills') {
         // Complete the current demonstration operation
         button('Start overlapping batches', async () => {
             controller = new AbortController();
+            const admitted = new Promise((resolve) => {
+                // Sample when the deferred transport actually reaches the configured limit
+                atCapacity = resolve;
+                if (active >= cap) resolve();
+            });
             pending = [
                 loader.prefetchAll(tags.slice(0, 7), {
-                    concurrency: 4,
+                    concurrency: cap,
                     signal: controller.signal,
                 }),
                 loader.prefetchAll(tags.slice(4), {
-                    concurrency: 4,
+                    concurrency: cap,
                     signal: controller.signal,
                 }),
             ];
-            // Settle feature activation and allow a clean retry
-            pending.forEach((promise) => promise.catch(() => {}));
-            await delay(100);
+            // Even a canceled, cached or failed batch can finish below capacity
+            await Promise.race([admitted, Promise.allSettled(pending)]);
+            atCapacity = null;
+            if (controller.signal.aborted) return;
             show({
                 active,
                 peak,
                 order,
-                cap: 4,
+                cap,
             });
         });
         // Complete the current demonstration operation
@@ -738,6 +745,11 @@ if (demo === 'polyfills') {
             });
             tracker.restore();
         });
+    } else if (demo === 'loaders' && !(await import(runtime.href)).createLoader) {
+        // Core has one default owner and cannot demonstrate isolation
+        status.textContent = 'Isolated loaders require the default entry.';
+        // Reload the frame with the entry that exports createLoader
+        button('Use the default entry', () => restart({ runtime: new URL('index.min.js', runtime).href }));
     } else if (demo === 'loaders') {
         const first = await owner(),
             second = await owner();

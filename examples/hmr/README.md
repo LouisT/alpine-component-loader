@@ -1,25 +1,31 @@
 # SSE HMR example
 
-The dev server supplies minified ACL imports, an EventSource client, and targeted template reloads. Application and HMR
-code share `/__acl_hmr/modules/*.min.js`.
+Test hot module replacement (HMR) over server-sent events (SSE). The development server injects an EventSource client
+and serves both the application and HMR modules from `/__acl_hmr/modules/*.min.js`.
+
+## Test a template change
+
+After [repository setup](../README.md#run-an-example), run these commands from the repository root.
 
 ```bash
-npm run serve -- examples/hmr/
-```
-
-Open <http://127.0.0.1:4173/>, change the counter and focused draft, then edit `components/live-card.html`. HMR
-preserves props, values, focus, and selection without page-authored connection code.
-
-A late `template[x-acl="auto-observed-note"]` upgrades its existing host, demonstrating `/auto` observation. Set
-`window.AlpineComponentLoaderConfig.observeTemplates = false` before import to retain only the initial scan.
-
-From the repository root:
-
-```bash
+npm run build
 npm run example:hmr
 ```
 
-The SSE endpoint is `/__acl_hmr/events`. Component edits broadcast:
+1. Open <http://127.0.0.1:4173/>. Change the counter and type a draft. Leave some text selected in the focused input.
+2. Edit the displayed text in [live-card.html](components/live-card.html) and save.
+3. Check that the new text appears while the counter, draft, focus, and selection survive. No application connection
+   code is required.
+
+The equivalent command is `npm run serve -- examples/hmr/`. Append `--port 5000` if port 4173 is busy. From inside
+`examples/hmr/`, use `npm run serve` or `npm run serve -- index.html --port 5000`.
+
+A late `template[x-acl="auto-observed-note"]` upgrades its existing host. Set
+`window.AlpineComponentLoaderConfig.observeTemplates = false` before importing `/auto` to retain only the initial scan.
+
+## What triggers a reload
+
+The SSE endpoint is `/__acl_hmr/events`. Editing a component broadcasts a message like this one.
 
 ```json
 {
@@ -29,7 +35,7 @@ The SSE endpoint is `/__acl_hmr/events`. Component edits broadcast:
 }
 ```
 
-The injected client uses the state-preserving reload mode:
+The injected client requests a reload that preserves state.
 
 ```javascript
 await element.reload({
@@ -42,11 +48,12 @@ await element.reload({
 
 Calling `element.reload()` without options remains a hard reload.
 
-Stable inline ACL templates also receive state-preserving updates: the server announces a revision and the client
-fetches changed bodies. Markup, identities, contracts, malformed/conflicting markers, or inactive ID templates trigger a
-page reload. Both declaration spellings use `kind: "component"`.
+For stable inline templates, the server announces a revision so the client can fetch changed bodies while preserving
+state. Markup, identities, contracts, malformed/conflicting markers, or inactive ID templates trigger a page reload.
+Both declaration spellings use `kind: "component"`.
 
-Inside the example, run `npm run serve`; choose another page/port with `npm run serve -- alternate.html --port 5000`.
+If nothing changes, check for an open event stream at `/__acl_hmr/events` and confirm that the edited template URL
+matches the event source. Reload the page through the ACL development server and repeat the edit.
 
 The dev client targets the default registry. For independent ownership and disposal, use `createLoader()` as in the
 [Playground](../playground/README.md).
@@ -56,7 +63,7 @@ client.
 
 ## Startup entry and fallback APIs
 
-`/auto` demonstrates late-template discovery; core requires [explicit registration/observation](../../docs/core.md).
+`/auto` demonstrates late-template discovery. Core requires [explicit registration/observation](../../docs/core.md).
 
 Await optional polyfills before dynamically importing `/auto`, then await `startAutoLoader()` for registration. See
 [polyfill bootstrap](../../docs/polyfills.md).

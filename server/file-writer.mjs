@@ -2,7 +2,7 @@ import { mkdir, rename, stat, writeFile } from 'node:fs/promises';
 import { dirname } from 'node:path';
 
 /** @param {string} path */
-const pathExists = async (path) => {
+export const statIfPresent = async (path) => {
     // Resolve one path while treating absence as an ordinary result
     try {
         return await stat(path);
@@ -19,11 +19,9 @@ const pathExists = async (path) => {
  * @param {{ force?: boolean }} [options]
  */
 export const writeProjectFile = async (path, content, { force = false } = {}) => {
-    if (!force && (await pathExists(path))) throw new TypeError(`Refusing to overwrite existing file: ${path}`);
+    if (!force && (await statIfPresent(path))) throw new TypeError(`Refusing to overwrite existing file: ${path}`);
     await mkdir(dirname(path), { recursive: true });
     const temporaryPath = `${path}.acl-tmp-${process.pid}-${Date.now()}`;
     await writeFile(temporaryPath, content);
     await rename(temporaryPath, path);
 };
-
-export default writeProjectFile;

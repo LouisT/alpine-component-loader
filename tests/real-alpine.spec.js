@@ -124,7 +124,6 @@ for (const [label, packageName] of [
             type: 'module',
             content: `
                 import Loader from '${baseUrl}/dist/index.js';
-                Loader.config({ autoStart: false });
                 const template = document.createElement('template');
                 template.id = 'real-alpine-template';
                 template.innerHTML = '<section x-data="{ count: 1, initialLabel: $props.label, props: $el.$props }"><button type="button" @click="count++">Increment</button><output data-count aria-live="polite" x-text="count"></output><span data-init-prop x-text="initialLabel"></span><span data-scoped-props x-text="$props.label"></span><span data-legacy-props x-text="props.label"></span><span data-outer-scope x-text="outerLabel"></span></section><p data-scoped-without-data x-text="$props.label"></p>';

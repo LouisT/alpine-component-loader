@@ -10,77 +10,84 @@ const suffix = new URL(import.meta.url).pathname.endsWith('.min.js') ? '.min.js'
             DEFAULT_DATA_OPTIONS,
             readBooleanAttribute,
             readNumberAttribute,
+            readEnumAttribute,
+            invalidAttribute,
             validateDataOptions,
-            resolveDataOptionSettings,
-            DATA_FETCH_ATTRIBUTES,
-            DATA_POLL_ATTRIBUTES,
-            DATA_CACHE_BOUND_ATTRIBUTES,
             INTERNAL_COMPONENT_ATTRIBUTES,
         },
         { parseJson },
     ] = await Promise.all([importLocalModule('./config.js'), importLocalModule('./values.js')]);
-export {
-    DEFAULT_DATA_OPTIONS,
-    readBooleanAttribute,
-    readNumberAttribute,
-    resolveDataOptionSettings,
-    DATA_FETCH_ATTRIBUTES,
-    DATA_POLL_ATTRIBUTES,
-    DATA_CACHE_BOUND_ATTRIBUTES,
-    INTERNAL_COMPONENT_ATTRIBUTES,
-};
+export { INTERNAL_COMPONENT_ATTRIBUTES };
 // Preserve the data validator's diagnostic suffix contract
 export const validateDataOptionSettings = (settings, suffix = '') => validateDataOptions(settings || {}, suffix + '.');
+// Preserve configured JSON values when a declaration is malformed
+const readJsonAttribute = (element, name, fallback, owner) => {
+    const invalid = Symbol('invalid'),
+        value = parseJson(element.getAttribute(name), invalid);
+    return value === invalid ? invalidAttribute(element, name, fallback, owner) : value;
+};
 // Parse explicit declarative controls without shipping descriptor metadata
-export const readDeclarativeOptionSettings = (element, globalConfig = {}) => {
+export const readDeclarativeOptionSettings = (element, globalConfig = {}, owner) => {
     const data = {},
         options = {};
     if (element.hasAttribute('data-src')) data.src = element.getAttribute('data-src');
     if (element.hasAttribute('data-fetch-params'))
-        data.params = parseJson(
-            element.getAttribute('data-fetch-params'),
+        data.params = readJsonAttribute(
+            element,
+            'data-fetch-params',
             globalConfig.data?.params ?? DEFAULT_DATA_OPTIONS.params,
+            owner,
         );
     if (element.hasAttribute('data-fetch-keys'))
-        data.keys = parseJson(
-            element.getAttribute('data-fetch-keys'),
+        data.keys = readJsonAttribute(
+            element,
+            'data-fetch-keys',
             globalConfig.data?.keys ?? DEFAULT_DATA_OPTIONS.keys,
+            owner,
         );
     if (element.hasAttribute('data-fetch-poll'))
         data.poll = readNumberAttribute(
             element,
             'data-fetch-poll',
             globalConfig.data?.poll ?? DEFAULT_DATA_OPTIONS.poll,
-            { min: 0 },
+            owner,
         );
     if (element.hasAttribute('data-fetch-timeout'))
         data.timeout = readNumberAttribute(
             element,
             'data-fetch-timeout',
             globalConfig.data?.timeout ?? DEFAULT_DATA_OPTIONS.timeout,
-            { min: 0 },
+            owner,
         );
     if (element.hasAttribute('data-fetch-options'))
-        data.options = parseJson(
-            element.getAttribute('data-fetch-options'),
+        data.options = readJsonAttribute(
+            element,
+            'data-fetch-options',
             globalConfig.data?.options ?? DEFAULT_DATA_OPTIONS.options,
+            owner,
         );
     if (element.hasAttribute('data-fetch-cache-ttl'))
         data.cacheTtl = readNumberAttribute(
             element,
             'data-fetch-cache-ttl',
             globalConfig.data?.cacheTtl ?? DEFAULT_DATA_OPTIONS.cacheTtl,
-            { min: 0 },
+            owner,
         );
     if (element.hasAttribute('data-fetch-cache-max'))
         data.cacheMax = readNumberAttribute(
             element,
             'data-fetch-cache-max',
             globalConfig.data?.cacheMax ?? DEFAULT_DATA_OPTIONS.cacheMax,
-            { min: 0 },
+            owner,
         );
     if (element.hasAttribute('data-cache-key')) data.cacheKey = element.getAttribute('data-cache-key');
-    if (element.hasAttribute('data-response-type')) data.responseType = element.getAttribute('data-response-type');
+    if (element.hasAttribute('data-response-type'))
+        data.responseType = readEnumAttribute(
+            element,
+            'data-response-type',
+            globalConfig.data?.responseType ?? DEFAULT_DATA_OPTIONS.responseType,
+            owner,
+        );
     if (element.hasAttribute('data-method')) data.method = element.getAttribute('data-method');
     if (element.hasAttribute('data-body')) data.body = element.getAttribute('data-body');
     if (element.hasAttribute('data-target')) data.target = element.getAttribute('data-target');
@@ -89,28 +96,28 @@ export const readDeclarativeOptionSettings = (element, globalConfig = {}) => {
             element,
             'data-retries',
             globalConfig.data?.retries ?? DEFAULT_DATA_OPTIONS.retries,
-            { min: 0 },
+            owner,
         );
     if (element.hasAttribute('data-retry-delay'))
         data.retryDelay = readNumberAttribute(
             element,
             'data-retry-delay',
             globalConfig.data?.retryDelay ?? DEFAULT_DATA_OPTIONS.retryDelay,
-            { min: 0 },
+            owner,
         );
     if (element.hasAttribute('data-retry-max-delay'))
         data.retryMaxDelay = readNumberAttribute(
             element,
             'data-retry-max-delay',
             globalConfig.data?.retryMaxDelay ?? DEFAULT_DATA_OPTIONS.retryMaxDelay,
-            { min: 0 },
+            owner,
         );
     if (element.hasAttribute('data-retry-jitter'))
         data.retryJitter = readNumberAttribute(
             element,
             'data-retry-jitter',
             globalConfig.data?.retryJitter ?? DEFAULT_DATA_OPTIONS.retryJitter,
-            { min: 0 },
+            owner,
         );
     if (element.hasAttribute('data-retry-unsafe-methods'))
         data.retryUnsafeMethods = readBooleanAttribute(
@@ -136,11 +143,20 @@ export const readDeclarativeOptionSettings = (element, globalConfig = {}) => {
             'pause-polling-when-offscreen',
             globalConfig.data?.pauseWhenOffscreen ?? DEFAULT_DATA_OPTIONS.pauseWhenOffscreen,
         );
-    if (element.hasAttribute('data-cache-strategy')) data.cacheStrategy = element.getAttribute('data-cache-strategy');
+    if (element.hasAttribute('data-cache-strategy'))
+        data.cacheStrategy = readEnumAttribute(
+            element,
+            'data-cache-strategy',
+            globalConfig.data?.cacheStrategy ?? DEFAULT_DATA_OPTIONS.cacheStrategy,
+            owner,
+        );
     if (element.hasAttribute('persist-version'))
-        options.persistVersion = readNumberAttribute(element, 'persist-version', globalConfig.persistVersion ?? 1, {
-            min: 1,
-        });
+        options.persistVersion = readNumberAttribute(
+            element,
+            'persist-version',
+            globalConfig.persistVersion ?? 1,
+            owner,
+        );
     if (Object.keys(data).length) options.data = data;
     return options;
 };

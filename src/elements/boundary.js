@@ -133,5 +133,3 @@ export const createErrorBoundary = () =>
             return results;
         }
     };
-
-export default createErrorBoundary;

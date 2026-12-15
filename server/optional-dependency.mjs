@@ -44,20 +44,3 @@ export const loadOptionalDependency = async (dependency, feature) => {
         throw error;
     }
 };
-
-// Load a CommonJS-compatible optional tool from a synchronous feature boundary
-/**
- * @param {NodeRequire} require
- * @param {string} dependency
- * @param {string} feature
- * @returns {any}
- */
-export const requireOptionalDependency = (require, dependency, feature) => {
-    // Preserve tool failures while translating missing-package failures
-    try {
-        return require(dependency);
-    } catch (error) {
-        if (isMissingModule(error)) throw createOptionalDependencyError(dependency, feature, error);
-        throw error;
-    }
-};

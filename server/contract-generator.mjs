@@ -17,39 +17,23 @@ const typeName = (tag) => {
     literal = (value) => {
         // Run the literal operation
         return value === null ? 'null' : JSON.stringify(value);
-    },
-    serializedType = (value) => {
-        // Run the serialized type operation
-        return (
-            {
-                String: 'string',
-                Number: 'number',
-                Boolean: 'boolean',
-                Array: 'unknown[]',
-                Object: 'Record<string, unknown>',
-                string: 'string',
-                number: 'number',
-                integer: 'number',
-                boolean: 'boolean',
-                array: 'unknown[]',
-                object: 'Record<string, unknown>',
-            }[value] || 'unknown'
-        );
     };
-
-const SUPPORTED_PROP_TYPES = new Set([
-    'String',
-    'Number',
-    'Boolean',
-    'Array',
-    'Object',
-    'string',
-    'number',
-    'integer',
-    'boolean',
-    'array',
-    'object',
-]);
+// The same keys govern validation and rendering
+const propTypes = {
+    String: 'string',
+    Number: 'number',
+    Boolean: 'boolean',
+    Array: 'unknown[]',
+    Object: 'Record<string, unknown>',
+    string: 'string',
+    number: 'number',
+    integer: 'number',
+    boolean: 'boolean',
+    array: 'unknown[]',
+    object: 'Record<string, unknown>',
+};
+// Fall back to unknown for unconstrained schema types
+const serializedType = (value) => propTypes[value] || 'unknown';
 
 const validateGeneratorContracts = (normalized) => {
     // Validate generator contracts
@@ -66,7 +50,7 @@ const validateGeneratorContracts = (normalized) => {
                         ? definition.type
                         : definition,
                 type = typeof configured === 'string' ? configured : configured?.name;
-            if (!SUPPORTED_PROP_TYPES.has(type))
+            if (typeof type !== 'string' || !Object.hasOwn(propTypes, type))
                 throw new TypeError(
                     `[ACL] Cannot generate contracts for unsupported prop type "${String(type)}" on <${component.tagName}>.`,
                 );
@@ -105,21 +89,36 @@ const propContract = (definition) => {
     return base + (config.nullable ? ' | null' : '');
 };
 
-export const renderComponentDeclarations = (manifest) => {
-    // Render component declarations
-    const normalized = validateGeneratorContracts(normalizeManifest(manifest)),
-        blocks = normalized.components.map((component) => {
+// Validate the entire manifest before deriving reusable property descriptions
+const prepareContracts = (manifest) => {
+    const normalized = validateGeneratorContracts(normalizeManifest(manifest));
+    return normalized.components.map((component) => ({
+        ...component,
+        props: Object.entries(component.options?.attributes || {}).map(([name, definition]) => ({
+            name,
+            type: propContract(definition),
+            required: Boolean(definition && typeof definition === 'object' && definition.required),
+        })),
+    }));
+};
+
+// Each standalone renderer accepts the original manifest format
+export const renderComponentDeclarations = (manifest) => renderDeclarations(prepareContracts(manifest));
+// Render editor metadata from the same contract as the TypeScript declarations
+export const renderCustomElementsManifest = (manifest) => renderElements(prepareContracts(manifest));
+
+// Render all declaration blocks in manifest order
+const renderDeclarations = (components) => {
+    const blocks = components.map((component) => {
             // Transform the current item
             const name = typeName(component.tagName),
                 propsName = `${name}Props`,
                 eventsName = `${name}EventMap`,
-                attributes = component.options?.attributes || {},
                 events = component.metadata?.events || {},
-                props = Object.entries(attributes).map(([prop, definition]) => {
-                    // Transform the current item
-                    const config = definition && typeof definition === 'object' ? definition : {};
-                    return `    ${JSON.stringify(prop)}${config.required ? '' : '?'}: ${propContract(definition)};`;
-                }),
+                props = component.props.map(
+                    // Preserve required flags on the props interface only
+                    ({ name, required, type }) => `    ${JSON.stringify(name)}${required ? '' : '?'}: ${type};`,
+                ),
                 eventLines = Object.entries(events).map(
                     // Transform the current item
                     ([event, metadata]) =>
@@ -128,16 +127,16 @@ export const renderComponentDeclarations = (manifest) => {
             return (
                 `export interface ${propsName} extends ACLProps {\n${props.join('\n')}\n}\n\n` +
                 `export interface ${eventsName} {\n${eventLines.join('\n')}\n}\n\n` +
-                `export interface ${name} extends HTMLElement {\n    $props: ${propsName};\n${Object.entries(attributes)
+                `export interface ${name} extends HTMLElement {\n    $props: ${propsName};\n${component.props
                     .map(
                         // Transform the current item
-                        ([prop, definition]) => `    ${JSON.stringify(prop)}: ${propContract(definition)};`,
+                        ({ name, type }) => `    ${JSON.stringify(name)}: ${type};`,
                     )
                     .join('\n')}\n` +
                 `    addEventListener<K extends keyof ${eventsName}>(type: K, listener: (this: ${name}, event: ${eventsName}[K]) => void, options?: boolean | AddEventListenerOptions): void;\n}`
             );
         }),
-        tagMap = normalized.components
+        tagMap = components
             .map(
                 // Transform the current item
                 (component) => `        ${JSON.stringify(component.tagName)}: ${typeName(component.tagName)};`,
@@ -146,9 +145,8 @@ export const renderComponentDeclarations = (manifest) => {
     return `// Generated by alpine-component-loader types.\nimport type { ACLProps } from 'alpine-component-loader';\n\n${blocks.join('\n\n')}\n\ndeclare global {\n    interface HTMLElementTagNameMap {\n${tagMap}\n    }\n}\n\nexport {};\n`;
 };
 
-export const renderCustomElementsManifest = (manifest) => {
-    // Render custom elements manifest
-    const normalized = validateGeneratorContracts(normalizeManifest(manifest));
+// Render editor-facing fields and attributes from each shared property description
+const renderElements = (components) => {
     return {
         schemaVersion: '2.1.0',
         readme: '',
@@ -156,7 +154,7 @@ export const renderCustomElementsManifest = (manifest) => {
             {
                 kind: 'javascript-module',
                 path: 'acl-components',
-                declarations: normalized.components.map(
+                declarations: components.map(
                     // Transform the current item
                     (component) => ({
                         kind: 'class',
@@ -164,21 +162,21 @@ export const renderCustomElementsManifest = (manifest) => {
                         name: typeName(component.tagName),
                         tagName: component.tagName,
                         ...(component.metadata?.description ? { description: component.metadata.description } : {}),
-                        members: Object.entries(component.options?.attributes || {}).map(
+                        members: component.props.map(
                             // Transform the current item
-                            ([name, definition]) => ({
+                            ({ name, type }) => ({
                                 kind: 'field',
                                 name,
                                 attribute: name,
-                                type: { text: propContract(definition) },
+                                type: { text: type },
                             }),
                         ),
-                        attributes: Object.entries(component.options?.attributes || {}).map(
+                        attributes: component.props.map(
                             // Transform the current item
-                            ([name, definition]) => ({
+                            ({ name, type }) => ({
                                 name,
                                 fieldName: name,
-                                type: { text: propContract(definition) },
+                                type: { text: type },
                             }),
                         ),
                         events: Object.entries(component.metadata?.events || {}).map(
@@ -389,9 +387,9 @@ export const generateContractArtifacts = async ({
     dryRun = false,
 } = {}) => {
     // Generate contract artifacts
-    const manifest = JSON.parse(await readFile(manifestFile, 'utf8')),
-        declarations = renderComponentDeclarations(manifest),
-        customElements = `${JSON.stringify(renderCustomElementsManifest(manifest), null, 2)}\n`,
+    const components = prepareContracts(JSON.parse(await readFile(manifestFile, 'utf8'))),
+        declarations = renderDeclarations(components),
+        customElements = `${JSON.stringify(renderElements(components), null, 2)}\n`,
         resolvedOut = outFile || resolve(dirname(manifestFile), 'acl-components.d.ts'),
         resolvedCustom = customElementsFile || resolve(dirname(manifestFile), 'custom-elements.json'),
         writes = [

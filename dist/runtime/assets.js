@@ -18,16 +18,12 @@ export const findExternalStyle = (url)=>{
     return Array.from(document.head.querySelectorAll('link[rel="stylesheet"]')).find(// Find the matching item
     (link)=>link.href === normalized || link.getAttribute('href') === url) || null;
 };
-// Report whether a matching global stylesheet is already present
-export const hasExternalStyle = (url)=>Boolean(findExternalStyle(url));
 // Find an existing global script by either its normalized or authored URL
 export const findExternalScript = (url)=>{
     const normalized = normalizeAssetUrl(url);
     return Array.from(document.scripts).find(// Find the matching item
     (script)=>script.src === normalized || script.getAttribute('src') === url) || null;
 };
-// Report whether a matching global script is already present
-export const hasExternalScript = (url)=>Boolean(findExternalScript(url));
 // Convert string or object asset input into one validated descriptor shape
 export const normalizeAssetDescriptor = (entry, type)=>{
     if (typeof entry === 'string') return {

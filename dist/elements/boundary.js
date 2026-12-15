@@ -105,4 +105,3 @@ export const createErrorBoundary = ()=>class ACLErrorBoundary extends HTMLElemen
             return results;
         }
     };
-export default createErrorBoundary;

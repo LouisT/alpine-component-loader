@@ -6,11 +6,18 @@ Security fixes target the latest release. Upgrade before reporting an issue that
 
 ## Report a vulnerability
 
-Use [GitHub private vulnerability reporting](https://github.com/LouisT/alpine-component-loader/security/advisories/new).
-Do not open a public issue for an unpatched vulnerability.
+Sign in to GitHub and
+[report the vulnerability privately](https://github.com/LouisT/alpine-component-loader/security/advisories/new). Do not
+open a public issue for an unpatched vulnerability. Keep details private until release or an agreed disclosure date.
 
-Include version, impact, reproduction, and possible mitigation. Maintainers coordinate validation, fixes, and disclosure
-on a best-effort basis. Keep details private until release or an agreed disclosure date.
+Include the following in your report.
+
+- The affected ACL version
+- The impact on users or applications
+- Steps to reproduce the issue
+- Any possible mitigation
+
+Maintainers coordinate validation, fixes, and disclosure on a best-effort basis.
 
 ## Scope
 

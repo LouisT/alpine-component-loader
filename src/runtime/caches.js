@@ -10,12 +10,3 @@ export const createRuntimeCaches = () => ({
     templateLoadCache: new Map(),
     templateLoadMetaCache: new Map(),
 });
-
-const suffix = new URL(import.meta.url).pathname.endsWith('.min.js') ? '.min.js' : '.js',
-    // Resolve shared cache implementation modules in the selected delivery family
-    importLocalModule = (specifier) => import(/* @vite-ignore */ specifier.replace(/\.js$/, suffix)),
-    { getContext } = await importLocalModule('./context.js'),
-    defaults = (getContext().caches ||= createRuntimeCaches());
-// Keep internal default-cache aliases bound to the default ownership context
-export const { styleSheetCache, scriptLoadCache, styleLoadPromiseCache, templateLoadCache, templateLoadMetaCache } =
-    defaults;

@@ -3,6 +3,14 @@ import assert from 'node:assert/strict';
 import { describe, test } from 'node:test';
 import fc from 'fast-check';
 import {
+    DATA_CACHE_BOUND_ATTRIBUTES,
+    DATA_FETCH_ATTRIBUTES,
+    DATA_POLL_ATTRIBUTES,
+    DEFAULT_DATA_OPTIONS,
+    INTERNAL_COMPONENT_ATTRIBUTES,
+    readBooleanAttribute,
+    readNumberAttribute,
+    resolveDataOptionSettings,
     getTemplateCacheNames,
     isAbsoluteSource,
     joinBasePath,
@@ -11,27 +19,16 @@ import {
     validateCustomElementName,
 } from '../../src/runtime/config.js';
 import {
-    dataFetchCache,
+    createDataCache,
     getDataCacheKey,
     normalizeBodyForCache,
     normalizeRequestForCache,
     parseBodyValue,
-    pruneDataFetchCache,
 } from '../../src/runtime/fetch-cache.js';
 import { delayWithSignal, raceWithSignal } from '../../src/runtime/errors.js';
-import {
-    DATA_CACHE_BOUND_ATTRIBUTES,
-    DATA_FETCH_ATTRIBUTES,
-    DATA_POLL_ATTRIBUTES,
-    DEFAULT_DATA_OPTIONS,
-    INTERNAL_COMPONENT_ATTRIBUTES,
-    readBooleanAttribute,
-    readDeclarativeOptionSettings,
-    readNumberAttribute,
-    resolveDataOptionSettings,
-    validateDataOptionSettings,
-} from '../../src/runtime/data-options.js';
+import { readDeclarativeOptionSettings, validateDataOptionSettings } from '../../src/runtime/data-options.js';
 import { applyLifecycleState, createLifecycleEventDetail } from '../../src/runtime/lifecycle.js';
+import { initializeComponentPersistence } from '../../src/runtime/component/persistence-controller.js';
 import {
     createIndexedDBPersistenceAdapter,
     createPersistenceEnvelope,
@@ -48,6 +45,7 @@ import {
 } from '../../src/runtime/registry.js';
 import {
     createTemplateCacheResponse,
+    describeTemplateCacheResponse,
     invalidateTemplateCacheHandle,
     invalidateTemplateCacheIndex,
     listTemplateCacheEntries,
@@ -186,7 +184,54 @@ describe('runtime configuration and bounded caches', () => {
         assert.equal(readBooleanAttribute(element, 'missing', true), true);
         assert.equal(readNumberAttribute(element, 'missing', 12), 12);
         attributes.set('invalid-number', '-1');
-        assert.equal(readNumberAttribute(element, 'invalid-number', 12, { min: 0 }), 12);
+        assert.equal(readNumberAttribute(element, 'invalid-number', 12), 12);
+    });
+
+    test('invalid declarative controls use the configured value and report each invalid input once', () => {
+        // Exercise the same readers used by templates and declarative component proxies
+        const attributes = new Map([
+                ['data-response-type', 'unsupported'],
+                ['data-cache-strategy', 'invalid'],
+                ['data-retry-jitter', '1.5'],
+                ['data-fetch-poll', '-1'],
+                ['data-fetch-options', '{invalid'],
+                ['data-fetch-timeout', '0'],
+            ]),
+            element = {
+                // Supply only the explicit controls
+                hasAttribute: (name) => attributes.has(name),
+                getAttribute: (name) => attributes.get(name) ?? null,
+            },
+            data = {
+                responseType: 'text',
+                cacheStrategy: 'network-first',
+                retryJitter: 0.1,
+                poll: 5000,
+                options: { method: 'POST' },
+                timeout: 2000,
+            },
+            warnings = [],
+            owner = {
+                // Record diagnostics without using the console
+                _report: (level, message) => warnings.push([level, message]),
+            };
+        assert.deepEqual(readDeclarativeOptionSettings(element, { data }, owner).data, {
+            ...data,
+            timeout: 0,
+        });
+        readDeclarativeOptionSettings(element, { data }, owner);
+        assert.equal(warnings.length, 5);
+        // Attribute validation is a recoverable warning
+        assert.ok(warnings.every(([level]) => level === 'warn'));
+    });
+
+    test('template inspection honors older timestamps and prefers the current header', () => {
+        // Check both generations without mutating existing Cache Storage records
+        const request = new Request('https://example.test/template.html'),
+            response = new Response('body', { headers: { 'acl__fetched-at__': '123' } });
+        assert.equal(describeTemplateCacheResponse(request, response).fetchedAt, 123);
+        response.headers.set('acl__fetched_at__', '456');
+        assert.equal(describeTemplateCacheResponse(request, response).fetchedAt, 456);
     });
 
     test('normalizes namespaced versioned cache buckets', () => {
@@ -796,7 +841,7 @@ describe('request identity', () => {
         const explicit = await getDataCacheKey('https://example.test/upload', { body: new Blob(['x']) }, 'upload-v1');
         assert.equal(explicit.cacheable, true);
 
-        dataFetchCache.clear();
+        const { dataFetchCache, pruneDataFetchCache } = createDataCache({ _context: {} });
         dataFetchCache.set('pending', { settled: false });
         dataFetchCache.set('old', { settled: true });
         dataFetchCache.set('new', { settled: true });
@@ -1023,6 +1068,83 @@ describe('props, lifecycle, and persistence', () => {
         assert.equal(typeof detail.timestamp, 'number');
     });
 
+    test('both zero debounce forms save immediately and a rejected reread protects storage', async (t) => {
+        // Hold browser timers still while allowing serialized writes to finish
+        const previous = globalThis.window;
+        t.after(() => {
+            // Restore the host even if an assertion fails
+            if (previous === undefined) delete globalThis.window;
+            else globalThis.window = previous;
+        });
+        globalThis.window = Object.assign(new EventTarget(), {
+            Alpine: {
+                // Run the initial reactive save
+                effect: (callback) => callback(),
+            },
+        });
+        t.mock.timers.enable({ apis: ['setTimeout'] });
+        // Compare numeric zero against an explicit host override of a positive default
+        for (const attribute of [null, '0']) {
+            const host = {
+                    $props: { count: 4 },
+                    getAttribute(name) {
+                        // Keep version and identity on their defaults
+                        return name === 'persist-debounce' ? attribute : null;
+                    },
+                    _addCleanup: t.mock.fn(),
+                    _dispatchAcl: t.mock.fn(),
+                },
+                records = new Map(),
+                key = 'zero-debounce',
+                settings = {
+                    persist: 'custom',
+                    persistKey: key,
+                    persistDebounce: attribute === null ? 0 : 250,
+                    persistAdapter: {
+                        getItem: records.get.bind(records),
+                        setItem: records.set.bind(records),
+                        removeItem: records.delete.bind(records),
+                    },
+                };
+            await initializeComponentPersistence(host, {
+                settings,
+                AlpineComponentLoader: { _report: t.mock.fn() },
+            });
+            // A timer-backed save would still be pending at this point
+            await new Promise((resolve) => setImmediate(resolve));
+            assert.equal(JSON.parse(records.get(key)).data.count, 4);
+            const storage = host.$props.$persistence,
+                future = '{"version":2,"data":{"count":9}}';
+            records.set(key, future);
+            assert.equal(await storage.$get('count', -1), -1);
+            await assert.rejects(storage.$save(), { code: 'ACL_PERSISTENCE_FAILED' });
+            assert.equal(records.get(key), future);
+            records.set(key, '{"version":1,"data":{"count":6}}');
+            assert.equal(await storage.$get('count'), 6);
+            await storage.$save({ count: 8 });
+            await host._persistenceDispose();
+            assert.equal(JSON.parse(records.get(key)).data.count, 8);
+        }
+    });
+
+    test('persistence only rewrites after a successful forward migration', async () => {
+        // Never call application migrations for equal or newer versions
+        const options = {
+            version: 2,
+            migrate() {
+                // Fail the test if decoding attempts a downgrade
+                assert.fail('Unexpected migration');
+            },
+        };
+        assert.equal((await decodePersistedValue('{"version":2,"data":0}', options)).shouldWrite, false);
+        await assert.rejects(decodePersistedValue('{"version":3,"data":0}', options), /newer/);
+        await assert.rejects(decodePersistedValue('{"version":1,"data":0}', { version: 2 }), /persistMigrate/);
+        await assert.rejects(decodePersistedValue('{"version":1.5,"data":0}'), /positive integers/);
+        await assert.rejects(decodePersistedValue('{"version":1,"data":0}', { version: 1.5 }), /positive integers/);
+        // Creating an invalid version would make the next read fail
+        assert.throws(() => createPersistenceEnvelope(1.5, {}), /positive integers/);
+    });
+
     test('requires versioned persistence, migrates envelopes, and strips helper props', async () => {
         // Exercise the test scenario
         assert.deepEqual(await decodePersistedValue(null), {
@@ -1095,4 +1217,21 @@ describe('props, lifecycle, and persistence', () => {
             /non-empty strings/,
         );
     });
+});
+
+test('per-loader cache pruning skips active entries without touching other owners', () => {
+    // Exercise the implementation returned to the deferred data controller
+    const first = createDataCache({ _context: {} }),
+        second = createDataCache({ _context: {} });
+    first.dataFetchCache.set('active', { settled: false });
+    first.dataFetchCache.set('oldest', { settled: true });
+    first.dataFetchCache.set('newest', { settled: true });
+    second.dataFetchCache.set('oldest', { settled: true });
+    first.pruneDataFetchCache({ cacheMax: Infinity });
+    assert.equal(first.dataFetchCache.size, 3);
+    first.pruneDataFetchCache({ cacheMax: 2.9 });
+    assert.deepEqual([...first.dataFetchCache.keys()], ['active', 'newest']);
+    first.pruneDataFetchCache({ cacheMax: -1 });
+    assert.deepEqual([...first.dataFetchCache.keys()], ['active']);
+    assert.deepEqual([...second.dataFetchCache.keys()], ['oldest']);
 });

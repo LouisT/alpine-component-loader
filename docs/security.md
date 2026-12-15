@@ -1,8 +1,11 @@
 # Security and Trusted Types
 
-Templates are content crossing a rendering boundary. Browser and SSR sanitization is enabled by default.
+Treat templates as application code. ACL sanitizes browser and server-rendered markup by default, but Alpine directives,
+styles, and custom elements remain active. Use trusted template sources and keep untrusted values in data. Report
+vulnerabilities privately through the [security policy](../SECURITY.md).
 
-The same boundary covers fetched, selector-backed, declarative, and JavaScript inline templates:
+URL templates, selectors, declarative templates, and inline definitions all use the configured rendering policy. For
+example, this definition uses the defaults.
 
 ```js
 AlpineComponentLoader.define('safe-inline-card', {
@@ -13,26 +16,26 @@ AlpineComponentLoader.define('safe-inline-card', {
 Inline strings are parsed as detached content through the effective Trusted Types policy. Sanitization and
 `executeScripts` rules still apply.
 
-[`/core`](core.md) uses the same security contracts. The [polyfill entry](polyfills.md) injects upstream classic
-scripts: its `trustedTypesPolicy.createScriptURL()` and `nonce` are separate from component parsing’s
+[`/core`](core.md) uses the same security contracts. The [polyfill entry](polyfills.md) injects upstream classic scripts
+using `trustedTypesPolicy.createScriptURL()` and `nonce`. Component parsing uses a separate method,
 `security.trustedTypesPolicy.createHTML()`. CSP must allow nested bundle scripts and ShadyCSS styles. ShadyCSS receives
 sanitized content.
 
 ## Default sanitization
 
-The browser sanitizer visits descendants and nested `<template>` content, removing:
+The browser sanitizer checks descendants and nested `<template>` content. It removes the following items.
 
 - HTML and SVG `<script>` elements.
 - Inline event-handler attributes such as `onclick`.
 - `<base>` and refresh `<meta http-equiv="refresh">` elements.
 - `srcdoc`.
 - Executable `javascript:`, `vbscript:`, and executable HTML/SVG data URLs.
-- Unsafe candidates in `srcset`.
+- The entire `srcset` attribute if any candidate fails a URL check.
 
-URL checks cover navigation, media, forms, objects, and SVG attributes: `href`, `src`, `xlink:href`, `action`,
-`formaction`, `poster`, and `data`.
+URL checks cover navigation, media, forms, objects, and SVG through the attributes `href`, `src`, `xlink:href`,
+`action`, `formaction`, `poster`, and `data`.
 
-Alpine directives, ordinary `data-*` and ARIA attributes, styles, SVG, and custom elements remain available:
+You can still use Alpine directives, ordinary `data-*` and ARIA attributes, styles, SVG, and custom elements.
 
 ```html
 <article x-data="{ open: false }">
@@ -46,7 +49,9 @@ before application policy.
 
 ## Add a URL allowlist
 
-Use `security.urlPolicy` to reject URLs beyond the built-in rules:
+Use `security.urlPolicy` to further restrict URLs in the attributes checked by the built-in sanitizer. The example
+allows the page origin and one example CDN. Substitute your trusted origin. Review template sources, external scripts,
+and data endpoints separately.
 
 ```js
 AlpineComponentLoader.config({
@@ -69,13 +74,14 @@ relative URLs against a trusted base.
 
 ## Trusted Types
 
-For Trusted Types CSP, supply an application-owned policy:
+If your Content Security Policy (CSP) enforces
+[Trusted Types](https://developer.mozilla.org/en-US/docs/Web/API/Trusted_Types_API), provide a policy that your
+application owns and that the page permits. The example assumes `sanitizeTemplateHTML` is your reviewed HTML
+transformation and that CSP permits the policy name `acl`.
 
 ```js
 const policy = trustedTypes.createPolicy('acl', {
-    createHTML(html) {
-        return html;
-    },
+    createHTML: (html) => sanitizeTemplateHTML(html),
 });
 
 AlpineComponentLoader.config({
@@ -83,65 +89,64 @@ AlpineComponentLoader.config({
 });
 ```
 
-Policy output enters the HTML parsing sink; sanitization still follows.
+ACL uses the policy output for HTML parsing, then applies the configured sanitizer. Keep the policy name and
+implementation under application control.
 
 Parsing blocked by Trusted Types without a configured policy reports `ACL_TRUSTED_TYPES_REQUIRED` with phase `sanitize`.
-
-Create and review policies in application code; template data must not select their name or implementation.
 
 The `security` fields are `trustedTypesPolicy` for HTML parsing and `urlPolicy` for URL restrictions after
 executable-protocol checks.
 
 ## Custom sanitizer
 
-Custom sanitizers receive a detached `DocumentFragment` and context. They may mutate/return it, return another node, or
-return HTML:
+**A custom sanitizer replaces the built-in browser sanitizer for that definition.** It owns removal of scripts,
+handlers, `srcdoc`, refresh and base elements, and executable URLs, including in nested templates. Returned HTML goes
+through Trusted Types parsing without another built-in sanitization pass.
+
+The callback receives a detached `DocumentFragment` and context. It may mutate the fragment, return a node or fragment,
+or return HTML. In this example, supply a reviewed `sanitizeFragment` implementation that enforces your full policy
+before adding application-specific rules.
 
 ```js
-AlpineComponentLoader.define('profile-card', '/components/profile-card.html', {
-    async sanitize(fragment, { el, props, tagName }) {
-        fragment.querySelectorAll('[data-private]').forEach((node) => node.remove());
-        fragment.querySelectorAll('a[target="_blank"]').forEach((link) => {
+await AlpineComponentLoader.define('profile-card', '/components/profile-card.html', {
+    async sanitize(fragment, context) {
+        const clean = await sanitizeFragment(fragment, context);
+        clean.querySelectorAll('[data-private]').forEach((node) => node.remove());
+        clean.querySelectorAll('a[target="_blank"]').forEach((link) => {
             link.rel = 'noopener noreferrer';
         });
-
-        auditSanitizedFragment(fragment, { el, props, tagName });
-        return fragment;
+        return clean;
     },
 });
 ```
 
-A custom sanitizer replaces the built-in browser sanitizer for that definition. It owns script, handler, `srcdoc`,
-refresh/base, and executable-URL removal. Returned HTML is reparsed through Trusted Types without a subsequent built-in
-sanitization pass.
-
-Use a reviewed sanitizer at the application boundary.
-
-Context includes `el`, `root`, `props`, and `tagName`; URL policy also receives `element` and `attribute`. Treat context
-as read-only and mutate the detached fragment, not the live host.
+Context includes `el`, `root`, `props`, and `tagName`. URL policy also receives `element` and `attribute`. Treat context
+as read-only and limit mutations to the detached fragment.
 
 ## Sanitization and script execution are separate
 
-`sanitize` and `executeScripts` are independent controls:
+Configure `sanitize` and `executeScripts` independently.
 
 - With default sanitization, scripts are removed before rendering.
 - With `executeScripts: false` (the default), any script left by a custom sanitizer is also removed.
 - A script executes only when it survives the selected sanitizer and `executeScripts: true` recreates it in the rendered
   root.
 
+**Do not use the following opt-out with user-authored, remote, or tenant-controlled templates.** Prefer application
+modules, Alpine data registrations, and reviewed `externalScripts` dependencies. The example disables sanitization and
+enables template scripts for a trusted local widget.
+
 ```js
-AlpineComponentLoader.define('trusted-vendor-widget', '/trusted/widget.html', {
+await AlpineComponentLoader.define('trusted-vendor-widget', '/trusted/widget.html', {
     sanitize: false,
     executeScripts: true,
 });
 ```
 
-This high-trust opt-out is unsafe for user-authored, remote, or tenant-controlled templates. Prefer application modules,
-Alpine data registrations, and `externalScripts` over embedded scripts.
-
 ## CSP-compatible components
 
-Keep behavior in application modules and templates declarative:
+Use the [Alpine CSP build](https://alpinejs.dev/advanced/csp) when your policy requires it. Register behavior in an
+application module before `Alpine.start()` or during `alpine:init` and reference it by name in the template.
 
 ```js
 Alpine.data('profileCard', () => ({
@@ -159,8 +164,8 @@ Alpine.data('profileCard', () => ({
 </article>
 ```
 
-Use Alpine’s CSP build when required. Deliver nonces/integrity through application assets or supported descriptors.
-Avoid `unsafe-inline`, executable template URLs, and dynamic code construction.
+Deliver nonces/integrity through application assets or supported descriptors. Avoid `unsafe-inline`, executable template
+URLs, and dynamic code construction.
 
 ACL respects page CSP. Strict CSP adds a boundary around templates, modules, assets, and API connections.
 
@@ -170,25 +175,32 @@ SSR applies equivalent executable-markup checks to templates and slot HTML, remo
 elements, `srcdoc`, and executable URLs.
 
 ```js
+import { createSSRRenderer } from 'alpine-component-loader/ssr';
+
+const appOrigin = 'https://app.example.com';
 const renderer = createSSRRenderer({
     manifest,
     root,
     security: {
         urlPolicy(value) {
-            return value.startsWith('/') || value.startsWith('https://cdn.example.com/');
+            const url = new URL(value, appOrigin);
+            return url.origin === appOrigin || url.origin === 'https://cdn.example.com';
         },
     },
 });
 ```
 
-The browser sanitizes hydrated shadow content again before Alpine, including HTML changed by middleware or storage.
+Replace the example origins with your application and asset origins. Use the same rules on the server and client. The
+browser applies the configured sanitizer to hydrated content before initializing Alpine.
 
-SSR URL policy receives serializable element/attribute names rather than DOM objects. Shared policies should use names
-and URLs, not browser-only APIs.
+SSR URL policy receives serializable element and attribute names. Shared policies should use names and URLs so they can
+run without browser APIs.
 
 ## Repository security automation
 
-Maintainers can reproduce the fast authored-source checks locally:
+After [repository setup and build](../README.md#develop-from-a-checkout), run the following checks from the repository
+root. The dependency audit needs registry access. The parity test requires Chromium, available with
+`npm run playwright:install -- chromium`.
 
 ```bash
 npm run security:static
@@ -199,13 +211,17 @@ npx playwright test tests/sanitizer-parity.spec.js --project=chromium
 Static checks scan `src/`, `server/`, and `bin/` for dynamic code and unsafe parsing. Seeded property tests compare
 browser/SSR sanitizer output for executable markup, SVG, nested templates, unusual quoting, and malformed HTML.
 
-GitHub Actions runs source checks and cross-browser validation on protected pushes. CodeQL and dependency review require
-Advanced Security and `ACL_GHAS_ENABLED=true`; otherwise they report unavailability. Report vulnerabilities privately
-through the [security policy](../SECURITY.md).
+[CI](../.github/workflows/ci.yml) runs static checks and browser tests on pull requests, pushes to `main`, and manual
+runs. The additional security workflows use separate repository variables.
+
+| Workflow                                                        | Behavior                                                                                                                                                                                                                      |
+| --------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| [CodeQL](../.github/workflows/codeql.yml)                       | Runs on pull requests, pushes to `main`, and a weekly schedule. By default it retains SARIF as the `codeql-results` artifact. Set `ACL_CODEQL_UPLOAD_ENABLED=true` after enabling GitHub Advanced Security to upload results. |
+| [Dependency review](../.github/workflows/dependency-review.yml) | On pull requests, the workflow explains when review is disabled. Set `ACL_DEPENDENCY_REVIEW_ENABLED=true` after enabling GitHub Advanced Security to run the review with a moderate severity threshold.                       |
 
 ## Failure handling
 
-Sanitizer and Trusted Types failures are reported through `acl:error`:
+Listen for `acl:error` to catch sanitizer and Trusted Types failures.
 
 ```js
 addEventListener('acl:error', (event) => {

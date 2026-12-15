@@ -61,6 +61,32 @@ export const createDefaults = (dataDefaults)=>({
             ...dataDefaults
         }
     });
+// Keep synchronous facade configuration and activated runtime updates in lockstep
+const configurationGroups = [
+    'data',
+    'hooks',
+    'attributes',
+    'errorCss',
+    'events',
+    'security',
+    'observability',
+    'adaptivePrefetch',
+    'hydrationScheduler'
+];
+// Compute the patch before either layer validates and commits its settings
+export const configurationPatch = (current, options)=>{
+    const next = {
+        ...options
+    };
+    configurationGroups.forEach((key)=>{
+        // Explicit false disables the group even when defaults are present
+        if (Object.prototype.hasOwnProperty.call(options, key)) next[key] = options[key] === false ? false : {
+            ...current[key] || {},
+            ...options[key] || {}
+        };
+    });
+    return next;
+};
 // Validate numeric options
 const checkOptionNumber = (value, name, rule, suffix = '')=>{
     if (value == null) return;
@@ -144,20 +170,8 @@ export const validateOptions = (settings)=>{
 };
 // END GENERATED OPTIONS
 // The build replaces this identifier from package.json; raw source uses an isolated development namespace
-export const ACL_VERSION = typeof "1.2.0" === 'undefined' ? 'development' : "1.2.0";
-export const VALID_CACHE_STRATEGIES = new Set([
-    'cache-first',
-    'network-first',
-    'stale-while-revalidate',
-    'no-store'
-]), VALID_RESPONSE_TYPES = new Set([
-    'json',
-    'text',
-    'blob',
-    'arrayBuffer',
-    'stream',
-    'auto'
-]), RESERVED_CUSTOM_ELEMENT_NAMES = new Set([
+export const ACL_VERSION = typeof "1.3.0" === 'undefined' ? 'development' : "1.3.0";
+export const RESERVED_CUSTOM_ELEMENT_NAMES = new Set([
     'annotation-xml',
     'color-profile',
     'font-face',
@@ -338,16 +352,54 @@ export const resolveDataOptionSettings = (localConfig = {}, globalConfig = {})=>
         pauseWhenOffscreen: localConfig.data?.pauseWhenOffscreen ?? globalConfig.data?.pauseWhenOffscreen ?? DEFAULT_DATA_OPTIONS.pauseWhenOffscreen,
         cacheStrategy: localConfig.data?.cacheStrategy ?? globalConfig.data?.cacheStrategy ?? DEFAULT_DATA_OPTIONS.cacheStrategy
     });
+const attributeChoices = {
+    'data-response-type': [
+        'json',
+        'text',
+        'blob',
+        'arrayBuffer',
+        'stream',
+        'auto'
+    ],
+    'data-cache-strategy': [
+        'cache-first',
+        'network-first',
+        'stale-while-revalidate',
+        'no-store'
+    ]
+};
 // Read boolean attributes using explicit false and zero spellings as opt-outs
 export const readBooleanAttribute = (element, name, fallback = false)=>{
     if (!element?.hasAttribute?.(name)) return fallback === true;
     const value = element.getAttribute(name);
     return value !== 'false' && value !== '0';
 };
-// Read a finite numeric attribute while enforcing its descriptor lower bound
-export const readNumberAttribute = (element, name, fallback, { min = 0, positive = false } = {})=>{
-    const raw = element?.getAttribute?.(name);
+// Warn once per invalid value even when a polling loop reads the same attribute repeatedly
+const invalidAttributes = new WeakMap();
+// Report through the current owner so custom loggers receive the same warning
+export const invalidAttribute = (element, name, fallback, owner)=>{
+    const raw = element.getAttribute(name), reported = invalidAttributes.get(element) || new Map();
+    if (owner && reported.get(name) !== raw) {
+        reported.set(name, raw);
+        invalidAttributes.set(element, reported);
+        owner._report('warn', '[ACL] Invalid ' + name + '. Using the configured default.', null, {
+            tagName: element.localName,
+            phase: 'config'
+        });
+    }
+    return fallback;
+};
+// Read a nonnegative number with the stricter bounds used by version and jitter controls
+export const readNumberAttribute = (element, name, fallback, owner)=>{
+    const raw = element.getAttribute(name);
     if (raw == null) return fallback;
-    const value = Number(raw), lowerBound = positive ? Number.MIN_VALUE : min;
-    return Number.isFinite(value) && value >= lowerBound ? value : fallback;
+    const value = Number(raw);
+    if (raw.trim() && Number.isFinite(value) && value >= 0 && (name !== 'persist-version' || Number.isInteger(value) && value >= 1) && (name !== 'data-retry-jitter' || value <= 1)) return value;
+    return invalidAttribute(element, name, fallback, owner);
+};
+// Share descriptor choices across definitions and live hosts
+export const readEnumAttribute = (element, name, fallback, owner)=>{
+    const value = element.getAttribute(name);
+    if (value == null) return fallback;
+    return attributeChoices[name].includes(value) ? value : invalidAttribute(element, name, fallback, owner);
 }; // END GENERATED DATA CONTRACT

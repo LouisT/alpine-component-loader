@@ -995,6 +995,90 @@ test('persistence migrates versioned records and adapter failures stay inside th
     });
 });
 
+test('rejected records survive effects, flush and disposal until explicitly cleared', async ({ page }) => {
+    // Use actual session storage to distinguish rejected reads from absent records
+    await preparePage(page);
+    const result = await page.evaluate(async (url) => {
+        // Exercise the controller with a real host and the fixture's immediate Alpine effect
+        const { default: Loader } = await import(url + '/src/index.js'),
+            errors = [],
+            migrations = [],
+            original = [];
+        await Loader.start();
+        // Cover downgrade, absent migration, throwing migration and invalid stored version
+        for (const [name, version] of [
+            ['future', 3],
+            ['missing', 1],
+            ['throwing', 1],
+            ['fraction', 1.5],
+        ]) {
+            const tag = name + '-storage-card',
+                raw = JSON.stringify({
+                    version,
+                    data: { count: 7 },
+                });
+            sessionStorage.setItem(tag, raw);
+            await Loader.define(tag, {
+                template: '<p>Stored</p>',
+                attributes: {
+                    count: {
+                        type: Number,
+                        default: 0,
+                    },
+                },
+                persist: 'session',
+                persistKey: tag,
+                persistVersion: 2,
+                persistDebounce: name === 'throwing' ? 0 : 10000,
+                persistMigrate:
+                    name === 'missing'
+                        ? null
+                        : () => {
+                              // This callback is only valid for an older record
+                              migrations.push(name);
+                              throw new Error('migration failed');
+                          },
+            });
+            // Wait for the initial effect to subscribe before checking storage
+            const host = document.createElement(tag),
+                ready = new Promise((resolve) => host.addEventListener('loaded', resolve, { once: true }));
+            // Count read failures separately from later save attempts
+            host.addEventListener('acl:error', (event) => errors.push(event.detail.operation));
+            document.body.append(host);
+            await ready;
+            const storage = host.$props.$persistence;
+            await storage.$flush();
+            window.dispatchEvent(new Event('pagehide'));
+            // An explicit save cannot bypass a failed read
+            const rejected = await storage.$save().catch((error) => error.code);
+            original.push([host.$props.count, rejected, sessionStorage.getItem(tag) === raw]);
+            if (name === 'missing') {
+                await storage.$clear();
+                const saved = storage.$save({ count: 9 });
+                await storage.$flush();
+                await saved;
+            }
+        }
+        await Loader.dispose({ clearPersistentCaches: false });
+        return {
+            original,
+            errors,
+            migrations,
+            future: JSON.parse(sessionStorage.getItem('future-storage-card')).version,
+            failed: JSON.parse(sessionStorage.getItem('throwing-storage-card')).data.count,
+            recovered: JSON.parse(sessionStorage.getItem('missing-storage-card')).data.count,
+        };
+    }, baseUrl);
+    expect(result).toEqual({
+        original: Array(4).fill([0, 'ACL_PERSISTENCE_FAILED', true]),
+        errors: Array(4).fill('read'),
+        migrations: ['throwing'],
+        future: 3,
+        failed: 7,
+        recovered: 9,
+    });
+});
+
 test('persistence rejects unversioned records without invoking migration', async ({ page }) => {
     // Exercise the test scenario
     await preparePage(page);

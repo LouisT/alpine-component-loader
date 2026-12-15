@@ -15,11 +15,7 @@ import {
     renderComponentDeclarations,
     renderCustomElementsManifest,
 } from '../../server/contract-generator.mjs';
-import {
-    createOptionalDependencyError,
-    loadOptionalDependency,
-    requireOptionalDependency,
-} from '../../server/optional-dependency.mjs';
+import { createOptionalDependencyError, loadOptionalDependency } from '../../server/optional-dependency.mjs';
 import { createSSRRenderer } from '../../server/ssr.mjs';
 import { normalizeContractSchema, normalizeComponentMetadata } from '../../src/runtime/contracts.js';
 import { createObservability, redactRuntimeDetail } from '../../src/runtime/observability.js';
@@ -99,47 +95,6 @@ test('optional tool loaders preserve tool failures and explain lean-install requ
     await assert.rejects(
         loadOptionalDependency(failingModule, 'fixture generation'),
         /optional tool initialization failed/,
-    );
-
-    assert.deepEqual(
-        requireOptionalDependency(
-            // Return a synchronous optional-tool fixture
-            (dependency) => ({ dependency }),
-            'example-tool',
-            'example generation',
-        ),
-        { dependency: 'example-tool' },
-    );
-    assert.throws(
-        // Simulate CommonJS resolution failure from a lean installation
-        () =>
-            requireOptionalDependency(
-                // Throw the standard CommonJS missing-module error
-                () => {
-                    const error = new Error('missing fixture');
-                    error.code = 'MODULE_NOT_FOUND';
-                    throw error;
-                },
-                'example-tool',
-                'example generation',
-            ),
-        // Verify the translated synchronous error
-        (error) => error.code === 'ACL_OPTIONAL_DEPENDENCY_MISSING' && error.cause?.code === 'MODULE_NOT_FOUND',
-    );
-    const initializationError = new Error('optional tool failed after loading');
-    assert.throws(
-        // Preserve failures thrown by an optional tool after resolution
-        () =>
-            requireOptionalDependency(
-                // Throw the original initialization error
-                () => {
-                    throw initializationError;
-                },
-                'example-tool',
-                'example generation',
-            ),
-        // Verify identity rather than a translated error
-        (error) => error === initializationError,
     );
 });
 
@@ -395,6 +350,9 @@ test('contract artifact writers protect files and honor dry-run and force', asyn
     });
     assert.equal(dry.dryRun, true);
     assert.deepEqual(dry.files, []);
+    const manifest = contractManifest('profile-card.html');
+    assert.equal(dry.declarations, renderComponentDeclarations(manifest));
+    assert.equal(dry.customElements, JSON.stringify(renderCustomElementsManifest(manifest), null, 2) + '\n');
     await assert.rejects(
         // Run the operation expected to reject
         () => readFile(outFile),
@@ -493,6 +451,7 @@ test('CLI executes through a package-manager binary symlink', async () => {
     const { stderr, stdout } = await execFileAsync(process.execPath, [linkedCLI, '--help']);
     assert.equal(stderr, '');
     assert.match(stdout, /^Usage:/);
+    assert.match(stdout, /^  alpine-component-loader preload <manifest> --entry-url <url> \[options\]$/m);
 });
 
 test('observability bounds and redacts records while isolating subscribers and loggers', () => {

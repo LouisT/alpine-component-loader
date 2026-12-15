@@ -405,7 +405,9 @@ test('adaptive prefetch expands groups, handles focus and dynamic targets, skips
         type: 'module',
         content: `
             import Loader from '${baseUrl}/src/index.js';
-            import RuntimeLoader from '${baseUrl}/src/runtime/loader.js';
+            import { createRuntime } from '${baseUrl}/src/runtime/loader.js';
+            import { getContext } from '${baseUrl}/src/runtime/context.js';
+            const RuntimeLoader = createRuntime(getContext());
             const template = document.createElement('template'); template.innerHTML = '<p>prefetched</p>';
             await Promise.all([
                 Loader.define('prefetch-alpha', template),
@@ -758,7 +760,7 @@ test('asset descriptors normalize, deduplicate, discover, and apply browser meta
             const target = document.createElement('script'); assets.applyAssetDescriptor(target, descriptor);
             const styleTarget = document.createElement('link'); assets.applyAssetDescriptor(styleTarget, { media: 'print' });
             window.assetHelperResult = {
-                style: assets.hasExternalStyle('/theme.css'), script: assets.hasExternalScript('/entry.js'),
+                style: Boolean(assets.findExternalStyle('/theme.css')), script: Boolean(assets.findExternalScript('/entry.js')),
                 invalid: assets.normalizeAssetUrl('https://['),
                 normalized: assets.normalizeAssetList(['/a.css', '/a.css', { href: '/b.css', timeout: -1, media: 'print' }, null], 'style'),
                 target: { nonce: target.nonce, crossOrigin: target.crossOrigin, referrerPolicy: target.referrerPolicy, integrity: target.integrity, type: target.type },
@@ -859,8 +861,9 @@ test('facade diagnostics and cache APIs cover validation, discovery, and evictio
         type: 'module',
         content: `
             import Loader from '${baseUrl}/src/index.js';
-            import RuntimeLoader from '${baseUrl}/src/runtime/loader.js';
-            import { dataFetchCache } from '${baseUrl}/src/runtime/fetch-cache.js';
+            import { createRuntime } from '${baseUrl}/src/runtime/loader.js';
+            import { getContext } from '${baseUrl}/src/runtime/context.js';
+            const RuntimeLoader = createRuntime(getContext());
             import { createTemplateCacheResponse, getTemplateCacheRequestKey } from '${baseUrl}/src/runtime/template-cache.js';
             const errors = [];
             for (const options of [null, [], { templateCacheStrategy: 'invalid' }, { loading: 'later' }, { persistDebounce: -1 }, { keepAliveMax: -1 }]) {
@@ -891,7 +894,7 @@ test('facade diagnostics and cache APIs cover validation, discovery, and evictio
             const controller = new AbortController(), detached = { cacheKey: 'detached', finalUrl: '/detached', subscribers: 0, settled: false, controller, invalidated: false };
             const activeController = new AbortController(), active = { finalUrl: '/active', subscribers: 1, settled: false, controller: activeController, invalidated: false };
             const cacheCard = document.createElement('cache-api-card'); await cacheCard._ensureDataRuntime();
-            dataFetchCache.set('active-key', active); RuntimeLoader._detachedDataEntries.add(detached);
+            RuntimeLoader._dataRuntime.dataFetchCache.set('active-key', active); RuntimeLoader._detachedDataEntries.add(detached);
             const activeInfo = Loader.getDataCacheInfo('/active'), clearedActive = Loader.clearDataCache('/active'), clearedDetached = Loader.clearDataCache('detached'), missingData = Loader.getDataCacheInfo('missing');
             Loader.clearDataCache();
             window.facadeBoundaryResult = {
@@ -992,7 +995,9 @@ test('component runtime loads shadow assets, executes opted-in scripts, reflects
         type: 'module',
         content: `
             import Loader from '${baseUrl}/src/index.js';
-            import RuntimeLoader from '${baseUrl}/src/runtime/loader.js';
+            import { createRuntime } from '${baseUrl}/src/runtime/loader.js';
+            import { getContext } from '${baseUrl}/src/runtime/context.js';
+            const RuntimeLoader = createRuntime(getContext());
             const reports = [], originalReport = RuntimeLoader._report; RuntimeLoader._report = (...args) => { reports.push(args[1]); return originalReport.apply(RuntimeLoader, args); };
             const template = document.createElement('template'); template.innerHTML = '<style>:host{color:green}</style><button data-action>asset</button><script>window.__modernInlineScript = (window.__modernInlineScript || 0) + 1;</script>';
             await Loader.define('asset-runtime-card', template, {
@@ -1126,7 +1131,7 @@ test('component helper matrix covers prop defaults, validation, fetch options, r
                     validatedNoDefault: { type: Number, validator: value => value > 0 },
                 },
                 data: {
-                    method: 'POST', body: { value: 1 }, responseType: 'auto', cacheStrategy: 'cache-first',
+                    method: 'POST', body: { value: 1 }, responseType: 'auto', cacheStrategy: 'network-first', timeout: 1200,
                     params: context => ({ from: context.el.localName }), keys: { id: 'a b' }, target: 'result',
                     options: { headers: { 'x-base': 'yes' } },
                 },
@@ -1157,6 +1162,7 @@ test('component helper matrix covers prop defaults, validation, fetch options, r
             card.setAttribute('data-response-type', 'arrayBuffer'); parsed.buffer = (await card._parseDataResponse(new Response('abc'))).byteLength;
             card.setAttribute('data-response-type', 'stream'); parsed.stream = Boolean(await card._parseDataResponse(new Response('stream')));
             card.setAttribute('data-response-type', 'json'); parsed.invalidJson = await card._parseDataResponse(new Response('no', { headers: { 'content-type': 'text/plain' } })).catch(error => error.code);
+            card.setAttribute('data-fetch-timeout', 'invalid');
             card.setAttribute('data-cache-strategy', 'invalid'); const cacheDefault = card._getDataCacheStrategy(); const noStore = card._getDataCacheStrategy(true);
             card._setFetchedData('$data', { root: true }); card._setFetchedData('result', 2); card._clearFetchedData('$data'); card._clearFetchedData('result');
             window.helperMatrixResult = {
@@ -1225,11 +1231,11 @@ test('component helper matrix covers prop defaults, validation, fetch options, r
         invalidJson: 'ACL_INVALID_RESPONSE',
     });
     expect(result).toMatchObject({
-        cacheDefault: 'cache-first',
+        cacheDefault: 'network-first',
         noStore: 'no-store',
         target: 'result',
-        timeout: 30000,
-        responseFallback: 'json',
+        timeout: 1200,
+        responseFallback: 'auto',
     });
 });
 

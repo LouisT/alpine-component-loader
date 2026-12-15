@@ -1,10 +1,14 @@
 # API reference and troubleshooting
 
-Public APIs, defaults, and troubleshooting. Feature guides provide complete workflows.
+Start with the [working example](../README.md#quick-start) for setup. Use this reference to look up
+[entry points](#public-entry-points), [options](#configuration-reference), [loader methods](#loader-class-reference),
+[host methods](#component-host-api), and [HTML attributes](#element-attribute-reference). For a failing component, start
+with [troubleshooting](#troubleshooting).
 
 ## Startup patterns
 
-The root entry has no startup side effect. Configure and register definitions before calling `start()`:
+Expose Alpine.js `>=3.14 <4` on `window.Alpine` and start it once before components initialize. With the root entry,
+configure the loader and register definitions before calling `start()`.
 
 ```js
 import AlpineComponentLoader from 'alpine-component-loader';
@@ -23,23 +27,21 @@ AlpineComponentLoader.define('profile-card', 'profile-card.html', {
 await AlpineComponentLoader.start();
 ```
 
-Expose Alpine 3.14-3.x on `window.Alpine` and start it once before components initialize.
-
-[Core](core.md) skips discovery; explicitly register templates and built-ins.
+[Core](core.md) skips discovery. Explicitly register templates and built-ins.
 
 Await `/polyfills` before dynamically importing the application. `waitForWebComponents()` integrates external loaders.
-See [polyfill options](polyfills.md). Startup completes registration; `loaded`/hydration events mark initialization.
+See [polyfill options](polyfills.md). Startup completes registration. `loaded`/hydration events mark initialization.
 
 `config()` merges current defaults and synchronously validates modes, bounds, and persistence versions.
 
-Use `alpine-component-loader/auto` only when browser import-time startup is deliberate:
+Import `alpine-component-loader/auto` only if you want startup to run on import in the browser.
 
 ```js
 import AlpineComponentLoader from 'alpine-component-loader/auto';
 ```
 
-The auto entry waits for DOM parsing, applies `window.AlpineComponentLoaderConfig` when present, and starts unless
-`autoStart` is false:
+After DOM parsing, the auto entry applies `window.AlpineComponentLoaderConfig` if present. Set `autoStart` to `false` to
+prevent startup.
 
 ```html
 <script>
@@ -52,9 +54,26 @@ The auto entry waits for DOM parsing, applies `window.AlpineComponentLoaderConfi
 </script>
 ```
 
+`/auto` observes before scanning. `observeTemplates: false` retains only scanning. `autoStart: false` disables both.
+`startAutoLoader()` repeats startup without duplicate observers.
+
+Other entries import without browser globals. Browser operations still need DOM/Service Worker APIs.
+
+Capabilities load on activation. Concurrent callers share an import promise. Successful implementations are reused.
+
+Registration is asynchronous. `start()` drains pre-start definitions. Await `define()` separately when you need its
+constructor.
+
+Failed imports reject with `ACL_RUNTIME_MODULE_LOAD_FAILED` and are evicted for later retry.
+
 ## Isolated loader instances
 
-Use `createLoader()` for independent application/test state:
+Use `createLoader({ root, config, cacheNamespace })` from the root entry for independent applications or tests. All
+three fields are optional. The factory returns a loader synchronously. The explicit namespace takes precedence over
+`config.cacheNamespace`. If neither is supplied, ACL uses the instance ID.
+
+The example assumes an existing `#account-app` element. **Disposal clears the loader's persistent template caches by
+default.** Set `clearPersistentCaches` to `false` to keep them, especially if another loader shares the namespace.
 
 ```js
 import { createLoader } from 'alpine-component-loader';
@@ -62,143 +81,145 @@ import { createLoader } from 'alpine-component-loader';
 const loader = createLoader({
     root: document.querySelector('#account-app'),
     cacheNamespace: 'account-app',
-    config: { autoStart: false },
 });
 
 await loader.define('account-card', '/components/account-card.html');
 await loader.start();
-await loader.dispose();
+
+// At application teardown
+await loader.dispose({ clearPersistentCaches: false });
 ```
 
-`root` limits discovery to a document, element, or open Shadow Root; `ready` marks facade setup. Loaders share
+`root` limits discovery to a document, element, or open Shadow Root. `ready` marks facade setup. Loaders share
 implementation modules but own configuration, registries, requests, queues, metrics, and memory caches. Persistent
 namespaces retain configured sharing. `dispose()` releases owned resources and rejects later mutation with
-`ACL_LOADER_DISPOSED`. `clearPersistentCaches` defaults to `true`; set it to `false` to retain shared persistent caches.
-Custom-element names remain global; duplicate loader ownership reports `ACL_TAG_OWNERSHIP_CONFLICT`.
-
-`/auto` observes before scanning. `observeTemplates: false` retains only scanning; `autoStart: false` disables both.
-`startAutoLoader()` repeats startup without duplicate observers.
-
-Other entries import without browser globals; browser operations still need DOM/Service Worker APIs.
-
-Capabilities load on activation. Concurrent callers share an import promise; successful implementations are reused.
-
-Registration is asynchronous. `start()` drains pre-start definitions; await `define()` separately when you need its
-constructor.
-
-Failed imports reject with `ACL_RUNTIME_MODULE_LOAD_FAILED` and are evicted for later retry.
+`ACL_LOADER_DISPOSED`. Custom-element names remain global. Duplicate loader ownership reports
+`ACL_TAG_OWNERSHIP_CONFLICT`.
 
 ## Configuration reference
 
-`config()` merges nested `attributes`, `data`, `hooks`, `events`, `errorCss`, `security`, `observability`, and
-`adaptivePrefetch`; arrays/scalars replace previous values. Definitions merge global prop/data/hook/event/error records,
-concatenate asset/shared-sheet arrays, and override other explicit defaults.
+Configure defaults before defining components. `config()` merges the top-level fields of `attributes`, `data`, `hooks`,
+`events`, `errorCss`, `security`, `observability`, `adaptivePrefetch`, and `hydrationScheduler`. Arrays and scalar
+values replace previous values. Use `false` to disable supported option groups.
 
-| Option                   | Default                    | Contract                                                                              |
-| ------------------------ | -------------------------- | ------------------------------------------------------------------------------------- |
-| `attributes`             | `{}`                       | Typed prop constructor/descriptor map.                                                |
-| `debug`                  | `false`                    | Loader debugger state after debugger injection.                                       |
-| `autoStart`              | `true`                     | Global-only gate used by the `/auto` entry.                                           |
-| `observeTemplates`       | `true`                     | Global-only `/auto` control for observing inline declarations inserted after startup. |
-| `basePath`               | empty                      | Prefix for relative component sources.                                                |
-| `sourceResolver`         | `null`                     | Synchronously rewrite a source before `basePath`.                                     |
-| `errorCss`               | accessible built-in styles | Style record merged into the no-fallback error block.                                 |
-| `loading`                | `eager`                    | `eager`, `lazy`, or `idle`.                                                           |
-| `hydrate`                | `eager`                    | SSR-only hydration trigger: `eager`, `visible`, `idle`, `interaction`, or `media`.    |
-| `hydrateMedia`           | `null`                     | Required media query for `hydrate: "media"`.                                          |
-| `shadow`                 | `false`                    | Render into an open Shadow Root.                                                      |
-| `useConstructibleStyles` | `true`                     | Adopt cached constructible sheets when supported.                                     |
-| `sharedStyleSheets`      | `[]`                       | Application `CSSStyleSheet` objects adopted in Shadow DOM.                            |
-| `executeScripts`         | `false`                    | Execute template scripts that survive the selected sanitizer.                         |
-| `stripStyles`            | `false`                    | Remove template `<style>` elements.                                                   |
-| `sanitize`               | `true`                     | Built-in sanitizer, `false`, or a custom sanitizer function.                          |
-| `security`               | `{}`                       | Trusted Types policy and URL-policy settings.                                         |
-| `observability`          | `false`                    | Global structured-record retention/logger settings.                                   |
-| `adaptivePrefetch`       | `false`                    | Global adaptive-prefetch startup settings or `true` for defaults.                     |
-| `strictProps`            | `false`                    | Throw instead of reporting and defaulting invalid props.                              |
-| `runtimeCacheMax`        | `200`                      | Bound in-memory style, asset, and diagnostic maps.                                    |
-| `cacheNamespace`         | `default`                  | Global Cache API namespace segment.                                                   |
-| `keepAliveMax`           | `Infinity`                 | Default dynamic inactive-child capacity.                                              |
-| `dynamicTransition`      | `auto`                     | Default dynamic transition preset.                                                    |
-| `transitionDuration`     | `100`                      | Default dynamic transition duration in milliseconds.                                  |
-| `events`                 | `{ forward: [] }`          | Event-forwarding configuration.                                                       |
-| `externalCss`            | `[]`                       | External stylesheet strings/descriptors.                                              |
-| `externalScripts`        | `[]`                       | External script strings/descriptors.                                                  |
-| `loadingTemplate`        | `null`                     | Loading template URL, selector, or template element.                                  |
-| `loadingHtml`            | `null`                     | Loading markup string.                                                                |
-| `defaultComponentName`   | `acl-component`            | Default declarative-proxy tag used by on-demand discovery and explicit registration.  |
-| `defaultDynamicName`     | `acl-dynamic`              | Default dynamic-loader tag used by on-demand discovery and explicit registration.     |
-| `defaultBoundaryName`    | `acl-boundary`             | Default nearest-error-boundary tag used by discovery and explicit registration.       |
-| `data`                   | grouped defaults           | Request, retry, polling, response, and data-cache settings.                           |
-| `cacheTemplates`         | `true`                     | Enable Cache API storage for external templates.                                      |
-| `templateCacheStrategy`  | `cache-first`              | Template cache strategy.                                                              |
-| `templateCacheTtl`       | `900000`                   | Template freshness in milliseconds.                                                   |
-| `templateCacheMax`       | `100`                      | Active template namespace capacity.                                                   |
-| `templateRevision`       | `null`                     | Explicit source content revision.                                                     |
-| `fallback`               | `null`                     | Initial-failure template source.                                                      |
-| `hooks`                  | identity fetch hooks       | Lifecycle, fetch, and preservation hooks.                                             |
-| `persist`                | `false`                    | `local`, `session`, `indexeddb`, or custom adapter mode.                              |
-| `persistKey`             | `null`                     | Explicit storage key.                                                                 |
-| `persistDebounce`        | `250`                      | Automatic snapshot debounce in milliseconds.                                          |
-| `persistAdapter`         | `null`                     | Sync/async storage adapter.                                                           |
-| `persistVersion`         | `1`                        | Positive stored-envelope version.                                                     |
-| `persistMigrate`         | `null`                     | Sync/async migration for older valid envelopes.                                       |
-| `bindStore`              | `null`                     | Existing Alpine store name used as `$props`.                                          |
-| `form`                   | `false`                    | Opt into form association and map value, restored state, and disabled props.          |
+A definition merges global prop, data, hook, event, and error settings. It appends external assets and shared
+stylesheets to the global arrays. Other explicit component options override the corresponding defaults. See
+[request precedence](data.md#declarative-request-settings) for per-instance controls and
+[generated defaults](generated-option-defaults.md) for the underlying values.
+
+| Option                   | Default                    | Contract                                                                                                                                 |
+| ------------------------ | -------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------- |
+| `attributes`             | `{}`                       | Typed prop constructor/descriptor map.                                                                                                   |
+| `debug`                  | `false`                    | Loader debugger state after debugger injection.                                                                                          |
+| `autoStart`              | `true`                     | Global-only gate used by the `/auto` entry.                                                                                              |
+| `observeTemplates`       | `true`                     | Global-only `/auto` control for observing inline declarations inserted after startup.                                                    |
+| `basePath`               | empty                      | Prefix for relative component sources.                                                                                                   |
+| `sourceResolver`         | `null`                     | Synchronously rewrite a source before `basePath`.                                                                                        |
+| `errorCss`               | accessible built-in styles | Style record merged into the no-fallback error block.                                                                                    |
+| `loading`                | `eager`                    | `eager`, `lazy`, or `idle`.                                                                                                              |
+| `hydrate`                | `eager`                    | SSR hydration trigger. Choose `eager`, `visible`, `idle`, `interaction`, or `media`.                                                     |
+| `hydrateMedia`           | `null`                     | Required media query for `hydrate: "media"`.                                                                                             |
+| `shadow`                 | `false`                    | Render into an open Shadow Root.                                                                                                         |
+| `useConstructibleStyles` | `true`                     | Adopt cached constructible sheets when supported.                                                                                        |
+| `sharedStyleSheets`      | `[]`                       | Application `CSSStyleSheet` objects adopted in Shadow DOM.                                                                               |
+| `executeScripts`         | `false`                    | Execute template scripts that survive the selected sanitizer.                                                                            |
+| `stripStyles`            | `false`                    | Remove template `<style>` elements.                                                                                                      |
+| `sanitize`               | `true`                     | Built-in sanitizer, `false`, or a custom sanitizer function.                                                                             |
+| `security`               | `{}`                       | Trusted Types policy and URL-policy settings.                                                                                            |
+| `observability`          | `false`                    | Global structured-record retention/logger settings.                                                                                      |
+| `adaptivePrefetch`       | `false`                    | Global adaptive-prefetch startup settings or `true` for defaults.                                                                        |
+| `strictProps`            | `false`                    | Throw instead of reporting and defaulting invalid props.                                                                                 |
+| `runtimeCacheMax`        | `200`                      | Bound in-memory style, asset, and diagnostic maps.                                                                                       |
+| `cacheNamespace`         | `default`                  | Global Cache API namespace segment.                                                                                                      |
+| `keepAliveMax`           | `Infinity`                 | Default dynamic inactive-child capacity.                                                                                                 |
+| `dynamicTransition`      | `auto`                     | Default dynamic transition preset.                                                                                                       |
+| `transitionDuration`     | `100`                      | Default dynamic transition duration in milliseconds.                                                                                     |
+| `events`                 | `{ forward: [] }`          | Event-forwarding configuration.                                                                                                          |
+| `externalCss`            | `[]`                       | External stylesheet strings/descriptors.                                                                                                 |
+| `externalScripts`        | `[]`                       | External script strings/descriptors.                                                                                                     |
+| `loadingTemplate`        | `null`                     | Loading template URL, selector, or template element.                                                                                     |
+| `loadingHtml`            | `null`                     | Loading markup string.                                                                                                                   |
+| `defaultComponentName`   | `acl-component`            | Default declarative-proxy tag used by on-demand discovery and explicit registration.                                                     |
+| `defaultDynamicName`     | `acl-dynamic`              | Default dynamic-loader tag used by on-demand discovery and explicit registration.                                                        |
+| `defaultBoundaryName`    | `acl-boundary`             | Default nearest-error-boundary tag used by discovery and explicit registration.                                                          |
+| `data`                   | grouped defaults           | Request, retry, polling, response, and data-cache settings.                                                                              |
+| `cacheTemplates`         | `true`                     | Enable Cache API storage for external templates.                                                                                         |
+| `templateCacheStrategy`  | `cache-first`              | Template cache strategy.                                                                                                                 |
+| `templateCacheTtl`       | `900000`                   | Template freshness in milliseconds.                                                                                                      |
+| `templateCacheMax`       | `100`                      | Active template namespace capacity.                                                                                                      |
+| `templateTimeout`        | `10000`                    | Template fetch and body deadline in milliseconds. Use `0` to disable.                                                                    |
+| `templateMaxBytes`       | `1048576`                  | Positive byte limit for declared, streamed, and cached templates. Use `Infinity` to disable.                                             |
+| `prefetchConcurrency`    | `4`                        | Positive integer limit on concurrent speculative downloads.                                                                              |
+| `hydrationScheduler`     | `false`                    | Enable with an object. Defaults are `budgetMs: 8` and `maxTasksPerTurn: 4`. Both must be positive and the task count must be an integer. |
+| `templateRevision`       | `null`                     | Explicit source content revision.                                                                                                        |
+| `fallback`               | `null`                     | Initial-failure template source.                                                                                                         |
+| `hooks`                  | identity fetch hooks       | Lifecycle, fetch, and preservation hooks.                                                                                                |
+| `persist`                | `false`                    | `local`, `session`, `indexeddb`, or custom adapter mode.                                                                                 |
+| `persistKey`             | `null`                     | Explicit storage key.                                                                                                                    |
+| `persistDebounce`        | `250`                      | Automatic snapshot debounce in milliseconds.                                                                                             |
+| `persistAdapter`         | `null`                     | Sync/async storage adapter.                                                                                                              |
+| `persistVersion`         | `1`                        | Positive stored-envelope version.                                                                                                        |
+| `persistMigrate`         | `null`                     | Sync/async migration for older valid envelopes.                                                                                          |
+| `bindStore`              | `null`                     | Existing Alpine store name used as `$props`.                                                                                             |
+| `form`                   | `false`                    | Opt into form association and map value, restored state, and disabled props.                                                             |
 
 Unknown option keys have no contract. See [components](components.md), [data](data.md), [lifecycle](lifecycle.md),
 [security](security.md), [observability](observability.md), and [prefetch](prefetch.md).
 
 ## Loader class reference
 
-`version` is read-only, stamped from package.json (`development` in raw source). Inspect `globalConfig`; change it
-through `config()`.
+`version` comes from `package.json` and is read-only (`development` in raw source). Inspect `globalConfig` and change it
+through `config()`. A question mark marks an optional argument in the table.
 
-| Static member                                          | Result                                                                                                                                                                                 |
-| ------------------------------------------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `version`                                              | Runtime/build version used by diagnostics and default cache namespaces.                                                                                                                |
-| `globalConfig`                                         | Current normalized global settings.                                                                                                                                                    |
-| `config(options)`                                      | Merge and validate global settings.                                                                                                                                                    |
-| `start()`                                              | Drain queued definitions and activate configured capabilities; root entry also discovers inline definitions and built-in tags, while `/core` skips discovery. Returns `Promise<void>`. |
-| `define(tagName, source, options)`                     | Register/queue a definition; returns `Promise<CustomElementConstructor>`.                                                                                                              |
-| `define(tagName, definition)`                          | Register an inline `{ template, ...options }` definition; returns `Promise<CustomElementConstructor>`.                                                                                 |
-| `registerComponent(name)`                              | Load and register the declarative proxy; returns `Promise<CustomElementConstructor>`.                                                                                                  |
-| `registerDynamicLoader(name)`                          | Load and register the dynamic switcher; returns `Promise<CustomElementConstructor>`.                                                                                                   |
-| `registerErrorBoundary(name)`                          | Load and register the nearest-descendant error boundary; returns `Promise<CustomElementConstructor>`.                                                                                  |
-| `registerTemplates(root)`                              | Discover inline template definitions in a subtree; returns `Promise<CustomElementConstructor[]>`.                                                                                      |
-| `observeTemplates(options)`                            | Observe inserted inline definitions and return a stop function.                                                                                                                        |
-| `stopObservingTemplates()`                             | Stop the active inline-template observer.                                                                                                                                              |
-| `has(tagName)`                                         | Test whether a loader definition exists.                                                                                                                                               |
-| `getDefinition(tagName)`                               | Return an isolated definition snapshot or `null`.                                                                                                                                      |
-| `getRegisteredTags()`                                  | Return registered tag names.                                                                                                                                                           |
-| `getDependencies(tagName, options)`                    | Return direct or dependency-first transitive manifest dependencies.                                                                                                                    |
-| `registerManifest(manifest, options)`                  | Normalize/register a v1 manifest and optionally prefetch selected graphs.                                                                                                              |
-| `registerManifestFrom(url, options)`                   | Fetch, bound, validate, and register a v1 manifest with URL-relative sources.                                                                                                          |
-| `registerRouteManifest(routeKey, indexOrUrl, options)` | Resolve one exact route key and register its independent manifest shard.                                                                                                               |
-| `registerSkeletonManifest(manifest)`                   | Register generated loading HTML by tag; returns `Promise<string[]>`.                                                                                                                   |
-| `loadTemplate(source, settings)`                       | Resolve a template element/selector/URL using current template-cache policy.                                                                                                           |
-| `prefetch(tagName)`                                    | Warm one registered component template.                                                                                                                                                |
-| `prefetchAll(tagNames, options)`                       | Settle a bounded explicit component set.                                                                                                                                               |
-| `prefetchGraph(tagNames, options)`                     | Settle roots and transitive manifest dependencies.                                                                                                                                     |
-| `observePrefetch(options)`                             | Start adaptive observation; returns `Promise<ACLAdaptivePrefetchController>`.                                                                                                          |
-| `stopObservingPrefetch()`                              | Disconnect the active adaptive controller.                                                                                                                                             |
-| `subscribe(listener)`                                  | Subscribe to redacted structured records and return an unsubscribe function.                                                                                                           |
-| `getMetrics()`                                         | Return current aggregate observability metrics.                                                                                                                                        |
-| `clearMetrics()`                                       | Reset retained records and aggregates.                                                                                                                                                 |
-| `pruneCaches(prefix, current)`                         | Remove old versioned template buckets while retaining the current bucket.                                                                                                              |
-| `clearTemplateCaches(prefix)`                          | Remove all matching persistent template buckets.                                                                                                                                       |
-| `clearTemplate(source, cacheKey)`                      | Remove matching cached revisions of one source.                                                                                                                                        |
-| `getTemplateCacheInfo(source, settings)`               | Inspect persistent template metadata.                                                                                                                                                  |
-| `getTemplateLoadInfo(source, settings)`                | Inspect the latest in-memory load metadata.                                                                                                                                            |
-| `pruneTemplateCache(options)`                          | Apply template expiry/capacity immediately and return evictions.                                                                                                                       |
-| `clearDataCache(finalUrlOrKey)`                        | Invalidate all data entries or matches for one final URL/key.                                                                                                                          |
-| `getDataCacheSize()`                                   | Return the number of active/retained data entries.                                                                                                                                     |
-| `getDataCacheInfo(finalUrlOrKey)`                      | Return redacted data-cache summary or entry metadata.                                                                                                                                  |
-| `toggleDebug()`                                        | Toggle an injected debugger or report that the debugger entry is absent.                                                                                                               |
+| Static member                                           | Result                                                                                                                                                                                 |
+| ------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `root`                                                  | Discovery scope. A null root uses the document.                                                                                                                                        |
+| `ready`                                                 | Promise for loader setup. Use `start()` for registration and `loaded` for an individual host.                                                                                          |
+| `dispose(options?)`                                     | Return `Promise<void>` after releasing owned resources. See [isolated loaders](#isolated-loader-instances).                                                                            |
+| `version`                                               | Runtime/build version used by diagnostics and default cache namespaces.                                                                                                                |
+| `globalConfig`                                          | Current normalized global settings.                                                                                                                                                    |
+| `config(options)`                                       | Merge and validate global settings.                                                                                                                                                    |
+| `start()`                                               | Drain queued definitions and activate configured capabilities. Root entry also discovers inline definitions and built-in tags, while `/core` skips discovery. Returns `Promise<void>`. |
+| `define(tagName, source, options?)`                     | Register/queue a definition. Returns `Promise<CustomElementConstructor>`.                                                                                                              |
+| `define(tagName, definition)`                           | Register an inline `{ template, ...options }` definition. Returns `Promise<CustomElementConstructor>`.                                                                                 |
+| `registerComponent(name?)`                              | Load and register the declarative proxy. Returns `Promise<CustomElementConstructor>`.                                                                                                  |
+| `registerDynamicLoader(name?)`                          | Load and register the dynamic switcher. Returns `Promise<CustomElementConstructor>`.                                                                                                   |
+| `registerErrorBoundary(name?)`                          | Load and register the nearest-descendant error boundary. Returns `Promise<CustomElementConstructor>`.                                                                                  |
+| `registerTemplates(root?)`                              | Discover inline template definitions in a subtree. Returns `Promise<CustomElementConstructor[]>`.                                                                                      |
+| `observeTemplates(options?)`                            | Observe inserted inline definitions and return a stop function.                                                                                                                        |
+| `stopObservingTemplates()`                              | Stop the active inline-template observer.                                                                                                                                              |
+| `has(tagName)`                                          | Test whether a loader definition exists.                                                                                                                                               |
+| `getDefinition(tagName)`                                | Return an isolated definition snapshot or `null`.                                                                                                                                      |
+| `getRegisteredTags()`                                   | Return registered tag names.                                                                                                                                                           |
+| `getDependencies(tagName, options?)`                    | Return direct or dependency-first transitive manifest dependencies.                                                                                                                    |
+| `registerManifest(manifest, options?)`                  | Normalize/register a v1 manifest and optionally prefetch selected graphs.                                                                                                              |
+| `registerManifestFrom(url, options?)`                   | Fetch, bound, validate, and register a v1 manifest with URL-relative sources.                                                                                                          |
+| `registerRouteManifest(routeKey, indexOrUrl, options?)` | Resolve one exact route key and register its independent manifest shard.                                                                                                               |
+| `registerSkeletonManifest(manifest)`                    | Register generated loading HTML by tag. Returns `Promise<string[]>`.                                                                                                                   |
+| `loadTemplate(source, settings?, options?)`             | Resolve a template element/selector/URL using current template-cache policy.                                                                                                           |
+| `prefetch(tagName, options?)`                           | Resolve to the template string or fragment, or `undefined` for an unknown tag.                                                                                                         |
+| `prefetchAll(tagNames?, options?)`                      | Resolve to results keyed by tag. Omit tags to select all registered components.                                                                                                        |
+| `prefetchGraph(tagNames, options?)`                     | Resolve to results keyed by tag for roots and transitive dependencies.                                                                                                                 |
+| `observePrefetch(options?)`                             | Start adaptive observation. Returns `Promise<ACLAdaptivePrefetchController>`.                                                                                                          |
+| `stopObservingPrefetch()`                               | Disconnect the active adaptive controller.                                                                                                                                             |
+| `subscribe(listener)`                                   | Subscribe to redacted structured records and return an unsubscribe function.                                                                                                           |
+| `getMetrics()`                                          | Return current aggregate observability metrics.                                                                                                                                        |
+| `clearMetrics()`                                        | Reset retained records and aggregates.                                                                                                                                                 |
+| `pruneCaches(prefix?, current?)`                        | Remove old versioned template buckets while retaining the current bucket.                                                                                                              |
+| `clearTemplateCaches(prefix?)`                          | Remove all matching persistent template buckets.                                                                                                                                       |
+| `clearTemplate(source, cacheKey?)`                      | Remove matching cached revisions of one source.                                                                                                                                        |
+| `getTemplateCacheInfo(source?, settings?)`              | Inspect persistent template metadata.                                                                                                                                                  |
+| `getTemplateLoadInfo(source, settings?)`                | Inspect the latest in-memory load metadata.                                                                                                                                            |
+| `pruneTemplateCache(options?)`                          | Apply template expiry/capacity immediately and return evictions.                                                                                                                       |
+| `clearDataCache(finalUrlOrKey?)`                        | Invalidate all data entries or matches for one final URL/key.                                                                                                                          |
+| `getDataCacheSize()`                                    | Return the number of active/retained data entries.                                                                                                                                     |
+| `getDataCacheInfo(finalUrlOrKey?)`                      | Return redacted data-cache summary or entry metadata.                                                                                                                                  |
+| `toggleDebug()`                                         | Toggle an injected debugger or report that the debugger entry is absent.                                                                                                               |
 
 ## Definitions and inline templates
 
-`define(tagName, source, options)` queues or immediately registers a component and resolves with its constructor:
+`define(tagName, source, options?)` queues or registers a component and resolves with its constructor. This example
+assumes a `<template id="status-template">` in the page.
 
 ```js
 const StatusBadge = await AlpineComponentLoader.define('status-badge', '#status-template', {
@@ -209,7 +230,7 @@ const StatusBadge = await AlpineComponentLoader.define('status-badge', '#status-
 });
 ```
 
-The two-argument definition-object form keeps a non-empty inline HTML string beside its component options:
+In the two-argument form, supply a non-empty HTML string alongside the component options.
 
 ```js
 const GreetingCard = await AlpineComponentLoader.define('greeting-card', {
@@ -222,7 +243,7 @@ const GreetingCard = await AlpineComponentLoader.define('greeting-card', {
 `ACLInlineComponentDefinition<TProps>` accepts no third argument. HTML becomes an inert template with Trusted Types and
 render-time sanitization, bypassing source resolution, fetching, and persistent template caching.
 
-Register authored inline templates in a DOM subtree:
+As an alternative to defining `status-badge` above, register an inline declaration in a DOM subtree.
 
 ```html
 <template x-acl="status-badge" acl-props='{ "label": "String", "tone": "String" }' data-src="/api/status">
@@ -237,9 +258,9 @@ const constructors = await AlpineComponentLoader.registerTemplates(document);
 ```
 
 Both declaration markers share parsing and must have matching normalized names when combined. Definition attributes
-remain inert. Invalid names reject; duplicate tags keep existing definitions.
+remain inert. Invalid names reject. Duplicate tags keep existing definitions.
 
-When templates can be inserted later, observe additions and retain the returned cleanup:
+For templates inserted later, start an observer and keep its cleanup function.
 
 ```js
 const stop = AlpineComponentLoader.observeTemplates({
@@ -251,23 +272,23 @@ const stop = AlpineComponentLoader.observeTemplates({
 stop();
 ```
 
-The ordinary entry scans existing declarations in `start()` and leaves later observation opt-in. The auto entry differs
-only for late declarations:
+Choose how ACL should handle declarations already in the document and those inserted later.
 
 | Entry/configuration                | Existing declarations         | Later declarations           |
 | ---------------------------------- | ----------------------------- | ---------------------------- |
 | Ordinary `start()`                 | scanned                       | require `observeTemplates()` |
-| `/core.start()`                    | require `registerTemplates()` | require `observeTemplates()` |
+| `start()` on `/core`               | require `registerTemplates()` | require `observeTemplates()` |
 | `/auto` default                    | scanned                       | observed automatically       |
 | `/auto`, `observeTemplates: false` | scanned                       | ignored                      |
 | `/auto`, `autoStart: false`        | not scanned                   | not observed                 |
 
 `registerTemplates(root)` scans documents, elements, templates, and open Shadow Roots, including a supplied matching
 template. `observeTemplates({ root, subtree })` ignores unrelated mutations and returns an ownership-safe disposer.
-Replacement cleanup cannot disconnect a newer observer. `stopObservingTemplates()` stops the active observer; enabled
+Replacement cleanup cannot disconnect a newer observer. `stopObservingTemplates()` stops the active observer. Enabled
 auto observation can be reinstalled.
 
-Root/auto discover built-ins on appearance; core or pre-insertion setup registers them explicitly:
+Root and auto discover built-ins as they appear. With core, or when registration must precede insertion, call the
+registration methods directly.
 
 ```js
 await AlpineComponentLoader.registerComponent();
@@ -279,14 +300,15 @@ Optional `name` sets a custom tag. `customElements.whenDefined()` can await disc
 
 ## Component manifests
 
-Generate and validate a reusable component manifest:
+Run these commands to generate and check a component manifest.
 
 ```bash
 npx alpine-component-loader manifest components --out acl-manifest.json
 npx alpine-component-loader validate acl-manifest.json
 ```
 
-Register a parsed object with `registerManifest()`, or use the bounded URL loader:
+When you already have a parsed manifest, use `registerManifest()`. The example assumes a `critical` group or tag and
+page-relative sources.
 
 ```js
 const response = await fetch('/acl-manifest.json');
@@ -302,27 +324,32 @@ await AlpineComponentLoader.start();
 console.log(result.registered, result.prefetched);
 ```
 
+For URL-relative sources, use `registerManifestFrom()`. To load a route instead, call `registerRouteManifest()` with a
+key from the route index. Both methods return the registration result plus `manifest` and `manifestUrl`.
+
 ```js
-await AlpineComponentLoader.registerManifestFrom('/acl-manifest.json', {
-    integrity: 'sha256-…',
+const result = await AlpineComponentLoader.registerManifestFrom('/acl-manifest.json', {
     timeout: 10_000,
     maxBytes: 1024 * 1024,
 });
 
-await AlpineComponentLoader.registerRouteManifest('account/settings', '/acl-routes.json');
+// Alternative for a route-based app
+// await AlpineComponentLoader.registerRouteManifest('account/settings', '/acl-routes.json');
+await AlpineComponentLoader.start();
 ```
 
-`registerManifestFrom()` shares URL/integrity work, accepts fetch/signal/cache/integrity options, and retries after
-failure. Sources resolve from the fetched manifest. `registerRouteManifest()` selects exact keys and resolves shards
-from the index URL or explicit base.
+The loader reuses the first successful registration for a URL and integrity pair, including its result and prefetch
+choices. Concurrent calls share that work. Failed registrations can be retried. An explicit `basePath` takes precedence
+over the manifest's `basePath`, which resolves against the final response URL. A route key is an exact lookup. Shard
+paths resolve from the index URL or the explicit base.
 
-URL and route-manifest request options are:
+Use the following options for URL and route-manifest requests.
 
 | Option        | Default                | Contract                                            |
 | ------------- | ---------------------- | --------------------------------------------------- |
 | `basePath`    | manifest URL directory | Explicit component-source base override.            |
 | `prefetch`    | `false`                | `true` for all components or a list of tags/groups. |
-| `concurrency` | loader default         | Positive prefetch worker bound.                     |
+| `concurrency` | `4`                    | Positive prefetch worker bound.                     |
 | `fetch`       | `globalThis.fetch`     | Application-owned fetch implementation.             |
 | `signal`      | none                   | Caller cancellation signal.                         |
 | `timeout`     | `10000`                | Positive request deadline in milliseconds.          |
@@ -332,7 +359,7 @@ URL and route-manifest request options are:
 
 `registerRouteManifest()` additionally accepts `baseUrl` when an in-memory route index needs an explicit shard base.
 
-Manifest/route failures remain typed `ACLLoadError` values:
+Manifest and route requests report errors as `ACLLoadError` with these codes.
 
 | Code                                                    | Failure                                                 |
 | ------------------------------------------------------- | ------------------------------------------------------- |
@@ -347,7 +374,7 @@ Manifests also drive SSR, routes, offline assets, prefetch, types, and metadata.
 
 ## Registry inspection
 
-Use the public registry methods:
+Inspect definitions through the public registry.
 
 ```js
 AlpineComponentLoader.has('profile-card');
@@ -361,7 +388,7 @@ AlpineComponentLoader.getDependencies('profile-card', { transitive: true });
 
 ## Prefetch
 
-Warm one template, an explicit set, or a manifest dependency graph:
+Choose a prefetch method based on how many templates to warm and whether to include dependencies.
 
 ```js
 await AlpineComponentLoader.prefetch('profile-card');
@@ -376,8 +403,8 @@ const graph = await AlpineComponentLoader.prefetchGraph(['profile-card'], {
 });
 ```
 
-`prefetchAll()` and `prefetchGraph()` return a settled result for every selected tag. Adaptive observation is separately
-opt-in:
+`prefetchAll()` and `prefetchGraph()` return a settled result for every selected tag. Enable adaptive observation
+separately.
 
 ```js
 const controller = await AlpineComponentLoader.observePrefetch();
@@ -390,7 +417,7 @@ See [Adaptive prefetch](prefetch.md) for groups, triggers, connection gates, and
 
 ## Skeleton manifests
 
-Register generated responsive loading fragments separately from the component manifest:
+Register generated loading fragments separately from your component manifest.
 
 ```js
 import skeletons from './skeletons/acl-skeletons.generated.js';
@@ -399,7 +426,8 @@ const tags = await AlpineComponentLoader.registerSkeletonManifest(skeletons);
 console.log(tags);
 ```
 
-Definitions with authored `loadingTemplate` or `loadingHtml` keep their authored UI. Generate skeleton artifacts with:
+Definitions with authored `loadingTemplate` or `loadingHtml` keep their authored UI. Run the skeleton command to
+generate the files.
 
 ```bash
 npx alpine-component-loader skeleton ./index.html --mode manifest --out-dir skeletons
@@ -409,7 +437,7 @@ See [skeleton generation and delivery](skeletons.md).
 
 ## Cache APIs
 
-Template cache inspection is asynchronous because it may use the browser Cache API:
+Await template cache inspection because it may read from the browser Cache API.
 
 ```js
 const allTemplates = await AlpineComponentLoader.getTemplateCacheInfo();
@@ -421,7 +449,7 @@ await AlpineComponentLoader.pruneTemplateCache({ max: 50 });
 await AlpineComponentLoader.clearTemplateCaches();
 ```
 
-Data response inspection is synchronous:
+Inspect data responses synchronously.
 
 ```js
 AlpineComponentLoader.getDataCacheSize();
@@ -429,7 +457,7 @@ AlpineComponentLoader.getDataCacheInfo();
 AlpineComponentLoader.clearDataCache();
 ```
 
-Template diagnostics include `request`, `source`, `revision`, `fetchedAt`, `lastAccess`, and `ttl`; load records add
+Template diagnostics include `request`, `source`, `revision`, `fetchedAt`, `lastAccess`, and `ttl`. Load records add
 `cacheKey`, `cacheHit`, and `loadedAt`. Data summaries expose `size`/`keys`, or `key`, `finalUrl`, `target`, `strategy`,
 `expiresAt`, `lastAccess`, `pending`, and `subscribers`. Contents, headers, props, and stored values are excluded.
 
@@ -438,7 +466,7 @@ Template diagnostics include `request`, `source`, `revision`, `fetchedAt`, `last
 
 ## Observability
 
-Configure retention, subscribe to redacted records, and read local metrics:
+Set the retention limit before subscribing to redacted records and reading local metrics.
 
 ```js
 AlpineComponentLoader.config({
@@ -452,12 +480,12 @@ AlpineComponentLoader.clearMetrics();
 unsubscribe();
 ```
 
-No transport is included. See [Observability](observability.md) for record shapes, logging, performance measures, and
-redaction.
+Records stay local by default. The optional `/observability-exporters` entry provides transports and adapters. See
+[Observability](observability.md) for record shapes, logging, performance measures, and redaction.
 
 ## Component host API
 
-Every registered component host exposes:
+Use these members on a registered host.
 
 - Declared typed element properties.
 - `$props`, including `$data`, `$loading`, `$error`, `$lastUpdated`, and helper methods.
@@ -494,20 +522,20 @@ await card.$props.$cache.clearData();
 | `$clear()` on `$persistence`              | Remove this storage key.                                                           |
 | `$flush()` on `$persistence`              | Commit/await queued writes.                                                        |
 
-Wait for `loaded` or `acl:loadend` before assuming initialization-dependent helpers such as `$persistence` are
-available.
+Wait for the host’s `loaded` event and check that the requested helper exists. `acl:loadend` can also indicate failure
+or cancellation.
 
-Inspect `ACLLoadError` fields `code` and `phase`, not message text. Optional fields include `status`, `retryable`, and
-`cause`.
+Use the `code` and `phase` fields of `ACLLoadError` for error handling. Message text can vary. Optional fields include
+`status`, `retryable`, and `cause`.
 
 ## Element attribute reference
 
-The declarative proxy consumes definition settings and forwards runtime/public controls to the real component:
+The proxy reads definition settings and forwards runtime and public controls to the component.
 
 | `<acl-component>` attribute         | Contract                                                     |
 | ----------------------------------- | ------------------------------------------------------------ |
 | `src`                               | Required source.                                             |
-| `tag`                               | Target component tag; otherwise derive it from the filename. |
+| `tag`                               | Target component tag. Otherwise derive it from the filename. |
 | `shadow`                            | Shadow toggle.                                               |
 | `loading`                           | `eager`, `lazy`, or `idle`.                                  |
 | `acl-props`                         | Strict-JSON prop descriptors.                                |
@@ -521,36 +549,41 @@ The declarative proxy consumes definition settings and forwards runtime/public c
 | `bind-store`                        | Alpine store name.                                           |
 | `fallback`                          | Initial-error template source.                               |
 
-Registered component hosts accept declared prop attributes plus these runtime controls:
+In addition to declared props, hosts recognize the following controls.
 
-| Registered-host attribute      | Contract                                                                            |
-| ------------------------------ | ----------------------------------------------------------------------------------- |
-| `data-src`                     | Request URL.                                                                        |
-| `data-fetch-keys`              | Strict-JSON URL-key substitutions.                                                  |
-| `data-fetch-params`            | Strict-JSON query parameters.                                                       |
-| `data-method`                  | HTTP method override.                                                               |
-| `data-body`                    | Raw or strict-JSON request body.                                                    |
-| `data-target`                  | Response destination in `$props`.                                                   |
-| `data-fetch-poll`              | Polling interval in milliseconds.                                                   |
-| `data-fetch-timeout`           | Per-attempt timeout in milliseconds.                                                |
-| `data-retries`                 | Retry count after the initial attempt.                                              |
-| `data-retry-delay`             | Initial retry delay.                                                                |
-| `data-retry-max-delay`         | Maximum retry delay.                                                                |
-| `data-retry-jitter`            | Retry jitter from 0 through 1.                                                      |
-| `data-retry-unsafe-methods`    | Boolean opt-in for retrying unsafe methods.                                         |
-| `data-response-type`           | `json`, `text`, `blob`, `arrayBuffer`, `stream`, or `auto`.                         |
-| `data-cache-strategy`          | Data-cache strategy.                                                                |
-| `data-fetch-cache-ttl`         | Settled-entry lifetime in milliseconds.                                             |
-| `data-fetch-cache-max`         | Settled shared-entry bound.                                                         |
-| `data-cache-key`               | Explicit request/cache identity.                                                    |
-| `pause-polling-when-hidden`    | Boolean document-visibility polling gate.                                           |
-| `pause-polling-when-offline`   | Boolean network-status polling gate.                                                |
-| `pause-polling-when-offscreen` | Boolean viewport polling gate.                                                      |
-| `persist`                      | `local`, `session`, `indexeddb`, or a configured custom mode.                       |
-| `persist-key`                  | Explicit storage key.                                                               |
-| `persist-debounce`             | Automatic snapshot delay in milliseconds.                                           |
-| `persist-version`              | Positive stored-envelope version.                                                   |
-| `keep-alive`                   | Preserve an ordinary component across temporary removal, subject to `keepAliveMax`. |
+| Registered-host attribute           | Contract                                                               |
+| ----------------------------------- | ---------------------------------------------------------------------- |
+| `loading`                           | Client loading mode, `eager`, `lazy`, or `idle`.                       |
+| `loading-template` / `loading-html` | Loading UI source or inline markup.                                    |
+| `hydrate` / `hydrate-media`         | Hydration trigger and media query for matching SSR content.            |
+| `fallback`                          | Template to render after an initial failure.                           |
+| `bind-store`                        | Name of an existing Alpine store.                                      |
+| `data-src`                          | Request URL.                                                           |
+| `data-fetch-keys`                   | Strict-JSON URL-key substitutions.                                     |
+| `data-fetch-params`                 | Strict-JSON query parameters.                                          |
+| `data-method`                       | HTTP method override.                                                  |
+| `data-body`                         | Raw or strict-JSON request body.                                       |
+| `data-target`                       | Response destination in `$props`.                                      |
+| `data-fetch-poll`                   | Polling interval in milliseconds.                                      |
+| `data-fetch-timeout`                | Timeout for the component request, including retries, in milliseconds. |
+| `data-retries`                      | Retry count after the initial attempt.                                 |
+| `data-retry-delay`                  | Initial retry delay.                                                   |
+| `data-retry-max-delay`              | Maximum retry delay.                                                   |
+| `data-retry-jitter`                 | Retry jitter from 0 through 1.                                         |
+| `data-retry-unsafe-methods`         | Boolean opt-in for retrying unsafe methods.                            |
+| `data-response-type`                | `json`, `text`, `blob`, `arrayBuffer`, `stream`, or `auto`.            |
+| `data-cache-strategy`               | Data-cache strategy.                                                   |
+| `data-fetch-cache-ttl`              | Settled-entry lifetime in milliseconds.                                |
+| `data-fetch-cache-max`              | Settled shared-entry bound.                                            |
+| `data-cache-key`                    | Explicit request/cache identity.                                       |
+| `pause-polling-when-hidden`         | Boolean document-visibility polling gate.                              |
+| `pause-polling-when-offline`        | Boolean network-status polling gate.                                   |
+| `pause-polling-when-offscreen`      | Boolean viewport polling gate.                                         |
+| `persist`                           | `local`, `session`, `indexeddb`, or a configured custom mode.          |
+| `persist-key`                       | Explicit storage key.                                                  |
+| `persist-debounce`                  | Automatic snapshot delay in milliseconds.                              |
+| `persist-version`                   | Positive stored-envelope version.                                      |
+| `keep-alive`                        | Retain this component across temporary removal.                        |
 
 The complete parsing, defaults, and validation rules are in [Data](data.md).
 
@@ -568,47 +601,53 @@ Other dynamic-host attributes are copied to active and cached children.
 
 | Entry                                             | Default export                  | Named runtime exports                                                                                                                      | Environment note                                                          |
 | ------------------------------------------------- | ------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------ | ------------------------------------------------------------------------- |
-| `alpine-component-loader`                         | `AlpineComponentLoader`         | `ACLLoadError`, `createLoader()`, `createIndexedDBPersistenceAdapter()`                                                                    | SSR-safe import; operations may require DOM                               |
-| `alpine-component-loader/auto`                    | `AlpineComponentLoader`         | `startAutoLoader()` plus root named exports                                                                                                | Browser startup side effect                                               |
+| `alpine-component-loader`                         | `AlpineComponentLoader`         | `ACLLoadError`, `createLoader()`, `createIndexedDBPersistenceAdapter()`                                                                    | SSR-safe import. Operations may require DOM                               |
+| `alpine-component-loader/auto`                    | `AlpineComponentLoader`         | `startAutoLoader()`, `ACLLoadError`, `createIndexedDBPersistenceAdapter()`                                                                 | Browser startup side effect                                               |
 | `alpine-component-loader/core`                    | Explicit-startup default loader | `ACLLoadError`                                                                                                                             | Registers queued definitions without document discovery                   |
 | `alpine-component-loader/polyfills`               | `loadPolyfills()`               | `loadPolyfills()`, `waitForWebComponents()`                                                                                                | Optional Web Components bootstrap and asynchronous registration readiness |
 | `alpine-component-loader/dev`                     | `connectACLDevServer()`         | `connectACLDevServer()`, `reloadChangedTemplates()`                                                                                        | Browser/EventSource operations                                            |
 | `alpine-component-loader/debugger`                | `ACLDebugger`                   | `redactDiagnostics()`, `createDiagnosticSnapshot()`, `createComponentSnapshot()`, `diffDiagnosticSnapshots()`                              | Overlay operations require DOM                                            |
 | `alpine-component-loader/a11y`                    | `ACLA11y`                       | `runBasicAccessibilityAudit()`, `auditAccessibility()`, `observeAccessibility()`                                                           | Audits require DOM                                                        |
 | `alpine-component-loader/a11y-scanner`            | `ACLA11yScanner`                | `mountAccessibilityScanner()`                                                                                                              | Requires DOM                                                              |
-| `alpine-component-loader/offline`                 | `ACLOffline`                    | `registerOfflineWorker()`, `activateOfflineWorker()`, `getOfflineStatus()`                                                                 | SSR-safe import; registration requires browser support                    |
-| `alpine-component-loader/testing`                 | `ACLTesting`                    | `waitForComponent()`, `mountComponent()`, `recordACLEvents()`, `installFetchMock()`, `createACLTestHarness()`, `assertLifecycleSequence()` | SSR-safe import; mounting requires DOM                                    |
+| `alpine-component-loader/offline`                 | `ACLOffline`                    | `registerOfflineWorker()`, `activateOfflineWorker()`, `getOfflineStatus()`                                                                 | SSR-safe import. Registration requires browser support                    |
+| `alpine-component-loader/testing`                 | `ACLTesting`                    | `waitForComponent()`, `mountComponent()`, `recordACLEvents()`, `installFetchMock()`, `createACLTestHarness()`, `assertLifecycleSequence()` | SSR-safe import. Mounting requires DOM                                    |
 | `alpine-component-loader/testing/playwright`      | `ACLPlaywright`                 | `createACLPlaywrightTest()`, `expect`                                                                                                      | Playwright test-runner process                                            |
 | `alpine-component-loader/testing/vitest`          | `ACLVitest`                     | `createACLVitestFixture()`                                                                                                                 | Vitest Browser Mode                                                       |
 | `alpine-component-loader/testing/server`          | `ACLTestingServer`              | `startACLTestServer()`                                                                                                                     | Node-only optional local server                                           |
-| `alpine-component-loader/ssr`                     | `ACLSSR`                        | `createSSRRenderer()`                                                                                                                      | Node-only; optional bounded data resolution and Light DOM rendering       |
-| `alpine-component-loader/project`                 | `defineConfig()`                | `defineConfig()`, `loadProjectConfig()`                                                                                                    | Node-only shared project configuration                                    |
-| `alpine-component-loader/vite`                    | `alpineComponentLoader()`       | `alpineComponentLoader()`                                                                                                                  | Node/Vite plugin; Vite remains an optional peer                           |
+| `alpine-component-loader/ssr`                     | `ACLSSR`                        | `createSSRRenderer()`, `sanitizeSSRHtml()`                                                                                                 | Node-only. Optional bounded data resolution and Light DOM rendering       |
+| `alpine-component-loader/project`                 | `defineConfig()`                | `defineConfig()`, `loadProjectConfig()`, `generateModulePreloads()`                                                                        | Node-only shared project configuration                                    |
+| `alpine-component-loader/vite`                    | `alpineComponentLoader()`       | `alpineComponentLoader()`                                                                                                                  | Node/Vite plugin. Vite remains an optional peer                           |
 | `alpine-component-loader/observability-exporters` | exporter collection             | `createBatchExporter()`, `createBeaconExporter()`, `createOpenTelemetryExporter()`, `createSentryExporter()`, `connectExporter()`          | Dependency-free optional browser transport/adapters                       |
 
-`parse5`/`@swc/core` install by default; `--omit=optional` keeps runtime/basic CLI use. Affected features report
-`ACL_OPTIONAL_DEPENDENCY_MISSING` with `dependency`, `feature`, `install`, and `cause`. Server `watchPollInterval`
-defaults to 5000 ms; `0` disables scans.
+Import `createLoader()` from the root entry for [isolated loaders](#isolated-loader-instances). The `/auto` entry shares
+the root entry's types and starts the default loader in the browser unless you disable automatic startup.
+
+For a standalone HTML fragment, import [`sanitizeSSRHtml()`](ssr.md#sanitize-an-html-fragment) by name from `/ssr`. The
+default `ACLSSR` export exposes `createSSRRenderer()`.
+
+`parse5` and `@swc/core` install by default. `--omit=optional` keeps runtime and basic CLI functionality. Affected
+features report `ACL_OPTIONAL_DEPENDENCY_MISSING` with `dependency`, `feature`, `install`, and `cause`. Server
+`watchPollInterval` defaults to 5000 ms. `0` disables scans.
 
 The observability entry's default `exporters` object maps directly to its named functions.
 
-Defaults alias named helpers: `ACLA11y.audit()`/`observe()`/`runBasicAudit()`, `ACLA11yScanner.mount()`, offline/testing
-helpers, and `ACLSSR.createSSRRenderer()`. The debugger default is a class; see
-[debugging](accessibility-and-debugging.md).
+Default exports also expose named helpers, including `ACLA11y.audit()`/`observe()`/`runBasicAudit()`,
+`ACLA11yScanner.mount()`, offline/testing helpers, and `ACLSSR.createSSRRenderer()`. The debugger default is a class.
+See [debugging](accessibility-and-debugging.md).
 
 Internal `dist/runtime/*` modules are intentionally absent from the package export map.
 
 Native ES2022 entries retain their `.js`/`.min.js` family through dynamic imports. Missing minified dependencies reject
 without readable fallback.
 
-Builds emit both families; publish all of `dist/`, including nested modules.
+Builds emit both families. Publish all of `dist/`, including nested modules.
 
-`createIndexedDBPersistenceAdapter()` is synchronous; storage methods load its implementation asynchronously.
+`createIndexedDBPersistenceAdapter()` is synchronous. Storage methods load its implementation asynchronously.
 
 ## TypeScript
 
-Core declarations support typed props, options, hook contexts, errors, cache diagnostics, manifests, and every optional
-entry:
+TypeScript declarations cover props, options, hook contexts, errors, cache diagnostics, manifests, and all optional
+entries.
 
 ```ts
 import AlpineComponentLoader, { type ACLComponentOptions, type ACLProps } from 'alpine-component-loader';
@@ -638,7 +677,7 @@ Package types cover generic APIs. Generated `acl-components.d.ts` adds manifest-
 
 ## CLI discovery
 
-Use the installed binary for current syntax:
+Check the syntax provided by your installed CLI.
 
 ```bash
 npx alpine-component-loader --help
@@ -646,24 +685,23 @@ npx alpine-component-loader validate .
 ```
 
 Commands include `create`, `serve`, `skeleton`, `audit`, `init`, `validate`, `manifest`, `routes`, `watch`, `preload`,
-`offline`, `types`, and `schema`. Project config defaults to `acl.config.mjs`; offline uses `--project-config` because
-`--config` selects worker policy. Existing files are protected unless documented `--force` is supplied.
+`offline`, `types`, and `schema`. Project config defaults to `acl.config.mjs`. Offline uses `--project-config` because
+`--config` selects worker policy. Check the command-specific overwrite rules before writing files. In particular,
+`manifest --update` merges an existing file and `audit --update-baseline` replaces the baseline.
 
 See the [CLI option reference](manifests-and-cli.md#cli-option-reference).
 
 ## Additional entry points and exports
 
-Testing entries are `/testing`, `/testing/playwright`, `/testing/vitest`, and `/testing/server`.
-
-Exports include `createACLPlaywrightTest()`/`expect` (`ACLPlaywright`), `createACLVitestFixture()` (`ACLVitest`),
-`startACLTestServer()` (`ACLTestingServer`), `createACLTestHarness()`, and `assertLifecycleSequence()`. Offline prompt
-activation uses `activateOfflineWorker()`.
+Choose a [testing entry](testing.md) for a browser harness, Playwright or Vitest fixture, or Node server. For prompted
+offline updates, call [`activateOfflineWorker()`](offline.md) after approval. See the
+[entry table](#public-entry-points) for exact exports.
 
 ## Troubleshooting
 
 ### Nothing registers
 
-The root import does not auto-start. Confirm the tag contains a hyphen, register it before use, and call `start()`:
+The root import does not auto-start. Check for a hyphen in the tag, register the component, then call `start()`.
 
 ```js
 console.log(AlpineComponentLoader.has('profile-card'));
@@ -671,13 +709,15 @@ console.log(AlpineComponentLoader.getRegisteredTags());
 await AlpineComponentLoader.start();
 ```
 
-Expose/start module-based Alpine once. `/auto` starts ACL on import.
+After startup, check `customElements.get('profile-card')` for the constructor and listen for `loaded` on a new host.
+Expose and start module-based Alpine once. `/auto` schedules startup on import.
 
-Await built-in registration before insertion when needed. Root/auto discover tags; core needs explicit calls.
+Await built-in registration before insertion when needed. Root/auto discover tags. Core needs explicit calls.
 
 ### Manifest registration throws
 
-Pass a parsed object rather than the manifest URL, check `version: 1`, and validate it:
+Pass a parsed object to `registerManifest()` or a URL to `registerManifestFrom()`. Check `version: 1`, then validate the
+local file.
 
 ```bash
 npx alpine-component-loader validate acl-manifest.json
@@ -688,7 +728,7 @@ reported explicitly.
 
 ### Props are empty or invalid
 
-Declare each prop in `options.attributes`. Arrays and objects in HTML must be strict JSON:
+Declare each prop in `options.attributes`. Encode arrays and objects as strict JSON in HTML attributes.
 
 ```html
 <profile-card roles='["maintainer"]' account='{"id":"user-1"}'></profile-card>
@@ -699,29 +739,30 @@ names.
 
 ### A script does not run
 
-Sanitization removes scripts and `executeScripts` defaults off. Prefer application modules; trusted template scripts
+Sanitization removes scripts and `executeScripts` defaults off. Prefer application modules. Trusted template scripts
 require reviewing both settings and CSP. See [security](security.md).
 
 ### Requests repeat or remain stale
 
-Inspect request identity, strategy, TTL, revision, and namespace:
+Check the request identity and compare the strategy, TTL, revision, and namespace.
 
 ```js
 console.log(AlpineComponentLoader.getDataCacheInfo());
 console.log(await AlpineComponentLoader.getTemplateCacheInfo());
 ```
 
-Identity includes method, headers, body, parser, and explicit key. Clear the affected cache; reload to replace in-flight
+Identity includes method, headers, body, parser, and explicit key. Clear the affected cache. Reload to replace in-flight
 work.
 
 ### Hydration fetches the template
 
-Shadow and opt-in Light DOM SSR hydrate with matching revisions; mismatches use client rendering. See [SSR](ssr.md).
+Shadow and opt-in Light DOM SSR hydrate with matching revisions. Mismatches use client rendering. See [SSR](ssr.md).
 
 ### Persistence does not restore
 
-Use positive `persistVersion`, stable keys, and migrations for older envelopes. Await storage helpers and inspect
-persistence errors without logging stored data.
+Check for `ACL_PERSISTENCE_FAILED`, verify the key and positive `persistVersion`, and supply a migration for older
+envelopes. Failed reads or migrations pause saves. [Retry the read](data.md#save-and-recover-a-record) after correcting
+the cause and verify the expected fields without logging stored data.
 
 ### Forwarded events are missing or duplicated
 
@@ -742,31 +783,36 @@ For upgrade-specific behavior see [MIGRATION.md](../MIGRATION.md).
 
 ### Bounded templates and initialization
 
+For slow or missing templates, check the error code, HTTP status, body size, and timing before raising limits. Retry
+with a valid response and confirm that the host emits `loaded`.
+
 `templateTimeout` defaults to `10000` ms and covers fetch/body consumption (`0` disables). `templateMaxBytes` defaults
 to `1048576` and checks declared, streamed, and cached bytes (`Infinity` disables). Errors are `ACL_TEMPLATE_TIMEOUT`,
 `ACL_TEMPLATE_TOO_LARGE`, `ACL_TEMPLATE_HTTP_ERROR`, `ACL_TEMPLATE_FETCH_FAILED`, or cancellation `ACL_LOAD_CANCELED`.
 
 `loadTemplate(source, settings, { signal })`, prefetch APIs, and adaptive `prefetch` accept signals. Cancellation
-releases one subscriber; final-owner release aborts shared work. Disposal releases revalidation. `prefetchConcurrency`
-defaults to four speculative downloads; calls can lower it, and foreground work promotes queued requests.
+releases one subscriber. Final-owner release aborts shared work. Disposal releases revalidation. `prefetchConcurrency`
+defaults to four speculative downloads. Calls can lower it, and foreground work promotes queued requests.
 
 `hydrationScheduler` defaults off, using direct rendering/Alpine paths. Enable `{ budgetMs: 8, maxTasksPerTurn: 4 }` for
 cooperative turns. Priority is eager/interaction/reload, then visible/media, then idle. Individual operations/hooks can
-exceed the budget; readiness follows completion.
+exceed the budget. Readiness follows completion.
 
 [Generated defaults](generated-option-defaults.md), validation, and declarations share descriptors. Builds embed
 defaults/checks in existing modules with no extra option request.
 
+## Module selection and preloads
+
 `generateModulePreloads()` from `/project` resolves `{ urls, html }` from a manifest, `entryUrl`, explicit
 `tags`/`groups`, and optional `ACLRuntimeCapability` features. Graph expansion preserves version/base and
 readable/minified family for index/core entries. Legacy `acl-instance` stays on public entries only. Manifest lazy
-loading, visible hydration, and polling pauses infer `environment`; select it explicitly for imperative use.
+loading, visible hydration, and polling pauses infer `environment`. Select it explicitly for imperative use.
 Environmental activation retries failed imports and invalidates late setup on teardown.
 
 Selectors include `hydration`, `triggers`, `styles`, `slots`, and `scripts`. Manifests infer triggers from
 loading/hydration, styles from shadow/shared sheets, and scripts from `executeScripts`. Select content-dependent
 transformations and imperative/SSR behavior explicitly.
 
-Core shares root's default context and synchronous validation. Its asynchronous startup skips discovery; explicit
+Core shares root's default context and synchronous validation. Its asynchronous startup skips discovery. Explicit
 registration/observation loads on demand. Later root startup enables discovery. Core exports the default loader and
-`ACLLoadError`; root retains factory exports.
+`ACLLoadError`. Root retains factory exports.

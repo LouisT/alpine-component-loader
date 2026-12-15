@@ -1,7 +1,7 @@
 {
   "version": 1,
   "namespace": "example-core",
-  "cacheName": "acl-offline-example-core-8RDE3aGPA6gWoBCR",
+  "cacheName": "acl-offline-example-core-6aDZP5vqYBzxDN92",
   "groups": [
     "offline-demo"
   ],
@@ -39,13 +39,13 @@
     },
     {
       "url": "/dist/core.min.js",
-      "revision": "sha256-4A0cS7ot7k0eVawvU978-1JZGtl__MRqvQhtfwvYD6A",
+      "revision": "sha256-d79uuAqTO41KwwX-zg4ZSghmdP4mPeqpUnz14NwE8Sc",
       "required": true,
       "component": null
     },
     {
       "url": "/dist/inline-templates.min.js",
-      "revision": "sha256---7hp-qvVeJe-a7GHGiSML016fwmCluwErwWQX6DuJ8",
+      "revision": "sha256-lRp9Q4jgE3EzUx82iokdNGCLutfjGi690y29ehvVA24",
       "required": true,
       "component": null
     },
@@ -57,19 +57,19 @@
     },
     {
       "url": "/dist/polyfills.min.js",
-      "revision": "sha256-3cP4uVLqR8hIkuVRkYFoT5H8SzelO-9DJDcbfZl5LbU",
+      "revision": "sha256-B2ixb5RGzLyzo0yscocNUezTpFgLnE-zliIR58G6KB0",
       "required": true,
       "component": null
     },
     {
       "url": "/dist/runtime/caches.min.js",
-      "revision": "sha256-5VUSuXE6Ga4eu5RdZ7nhQ_VFiPSNoHW_jwrY4uj_B1g",
+      "revision": "sha256-gruYbCQVNf_kLMDlHVb3fZclWhd_hvPT9lHOxlN84IE",
       "required": true,
       "component": null
     },
     {
       "url": "/dist/runtime/component/data-controller.min.js",
-      "revision": "sha256-SYw6IV5LM10Nh1Vsdjk9v0s_Cu6X1Dp45997AUwVeQc",
+      "revision": "sha256-Ilv5vF0oiJJTeiUpPtUEIVbAcUH-Uea0YIIWGg2uNy0",
       "required": true,
       "component": null
     },
@@ -81,7 +81,7 @@
     },
     {
       "url": "/dist/runtime/component/lifecycle-controller.min.js",
-      "revision": "sha256-Q07aYnhiE6PzQWbs7F5065Gm6bhzgFWuCvJK5EHJ9b8",
+      "revision": "sha256-89P0jSzvodf-bQ-aMPpWJPbEd4L-Ddvk2nysHi2MFPs",
       "required": true,
       "component": null
     },
@@ -93,7 +93,7 @@
     },
     {
       "url": "/dist/runtime/component/slots.min.js",
-      "revision": "sha256-GNrZkNCutyb_pxCGR66YdOIVi38UzqA7icG8MTNyl3Q",
+      "revision": "sha256-Wgwsh9HxgSpVSzicj_Z0OVSpFt-3v9YUkpQtDQmnfDk",
       "required": true,
       "component": null
     },
@@ -111,7 +111,7 @@
     },
     {
       "url": "/dist/runtime/config.min.js",
-      "revision": "sha256-UAlM784gFyK_asI7Clw0yK-rryFgIViawpkTFqE4mWk",
+      "revision": "sha256-1nBJHieIH_pGpKrzsvXoLggF_qHKGWbLiRmetoPy0XE",
       "required": true,
       "component": null
     },
@@ -141,7 +141,7 @@
     },
     {
       "url": "/dist/runtime/fetch-cache.min.js",
-      "revision": "sha256-KJnGQ4zFCaql7mRzy4rj4KrA1q6IVXBuJ2jnzuFns44",
+      "revision": "sha256-AULTVkI4uxUW-g2qwggj_nt5Dhx_1sQ1i_bVNxxwsFI",
       "required": true,
       "component": null
     },
@@ -159,7 +159,7 @@
     },
     {
       "url": "/dist/runtime/loader.min.js",
-      "revision": "sha256-B70skdc7lG12-oEgWVbEnrpn6CSTbG4SlOatoO2TBgw",
+      "revision": "sha256-V6n9YoQXj728RunWce3qzIQouiahze6A7O9W1hiacr8",
       "required": true,
       "component": null
     },
@@ -171,7 +171,7 @@
     },
     {
       "url": "/dist/runtime/registry.min.js",
-      "revision": "sha256-PGuPAnQWAWhaFRq9YQTMQQJ0O0edMZrZGDmM0ZcnkSc",
+      "revision": "sha256-FaKvX8Z-NaHB-A_NyzLRL2RHI_BtYvrZDpRVdLZXf3s",
       "required": true,
       "component": null
     },
@@ -183,13 +183,13 @@
     },
     {
       "url": "/dist/runtime/template-cache.min.js",
-      "revision": "sha256-mg1nKgW0qRmIUTEryFedgCUGzSYVS2AIZbpnXBi0wi8",
+      "revision": "sha256-APp7Vc37tRmXkHLJIyiDVOCwdWKCn984ca-z9pJ8ZEA",
       "required": true,
       "component": null
     },
     {
       "url": "/dist/runtime/template-loader.min.js",
-      "revision": "sha256-FpVDicPnfXrAU7ek2LCOqHCZmsVEwdZPMK0PyrsdtVY",
+      "revision": "sha256-1wvqG5GpvXyv_MtZXkzXihRG9vuZ5IBZ-Z9CowTlzFg",
       "required": true,
       "component": null
     },
@@ -225,7 +225,7 @@
     },
     {
       "url": "/examples/feature-lab/demos/frame.js",
-      "revision": "sha256--A_3hFOZOSio1afl5cv14ArrwT1f0GXFi3igUhS7gIY",
+      "revision": "sha256-Z-SClYddyNb4JIjgxNOWepkbDkniG3_HODATj2ugvls",
       "required": true,
       "component": null
     },
@@ -285,7 +285,7 @@
     },
     {
       "url": "/examples/feature-lab/demos/vendor/webcomponents/bundles/webcomponents-sd-ce-pf.js.map",
-      "revision": "sha256-YiYjWU8qOCY9x778BaqmpT2m2QwTydfsg1RLb0hpSRU",
+      "revision": "sha256-F6_9eaxoJDAlWJg5fqeURay-yWMTRgHHIsASZg5d4Aw",
       "required": true,
       "component": null
     },
@@ -297,7 +297,7 @@
     },
     {
       "url": "/examples/feature-lab/demos/vendor/webcomponents/bundles/webcomponents-sd-ce.js.map",
-      "revision": "sha256-VGJ6YuVXf4vXGAnLpvB4JYWfM6vbg5QQ9MgrJ5cwBr0",
+      "revision": "sha256-DyZjonTlb4n3gszbwOpbjebXIqdnlTX8KQEwRBOnQYU",
       "required": true,
       "component": null
     },
@@ -309,7 +309,7 @@
     },
     {
       "url": "/examples/feature-lab/demos/vendor/webcomponents/bundles/webcomponents-sd.js.map",
-      "revision": "sha256-SYOL0VbhZT3CdSJXWaxJla8JmMj38t67OKe1DWvEDxg",
+      "revision": "sha256-c_8CI85A_OU1yF1DRAWy7GxIJT0Z_G4-5bMQD58grGc",
       "required": true,
       "component": null
     },
@@ -327,7 +327,7 @@
     },
     {
       "url": "/examples/feature-lab/demos/vendor/webcomponents/webcomponents-loader.js",
-      "revision": "sha256-LNiPVL60ysbwFyMI-qJFDiiQPCnN9lkjD78LK3mKd-U",
+      "revision": "sha256-0FFwakJNr9144PgoChq9wyv1mVt4l11h2SS4PeB-Ysw",
       "required": true,
       "component": null
     },
@@ -339,7 +339,7 @@
     },
     {
       "url": "/examples/offline/app.min.js",
-      "revision": "sha256-egjrqsWqMnjzvGFjoJi7jN5ls1PiYWPO3qjSUsqVdYM",
+      "revision": "sha256-eqhZXGMxo5FGcLbUfUh6OVhNaufZOvSmAOh8NPXxQl8",
       "required": true,
       "component": null
     },
@@ -363,7 +363,7 @@
     },
     {
       "url": "/examples/offline/index.html",
-      "revision": "sha256-2ThTBNj5_RQoly3gJ2RLV73Nlo4dDxMm9kvFUuLDppk",
+      "revision": "sha256-yztV649HwvkFDhGVWSbJTRE_cfDAS_JVgpvfVFwd2w8",
       "required": true,
       "component": null
     },
@@ -374,8 +374,8 @@
       "component": null
     },
     {
-      "url": "https://cdn.jsdelivr.net/npm/alpinejs@3.17.4/dist/cdn.min.js",
-      "revision": "url-QFQBU5o5uj4EaVsfbh5KIneFFat-uq5RT-DECGuMpAw",
+      "url": "https://cdn.jsdelivr.net/npm/alpinejs@3.17.6/dist/cdn.min.js",
+      "revision": "url-2L-wAyLXJX8OSqNKBKBNF7bDi2I1hN7vcNNSKIAjxWQ",
       "required": false,
       "component": null
     }

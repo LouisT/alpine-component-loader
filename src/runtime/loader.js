@@ -4,23 +4,21 @@
 
 const currentModuleUrl = new URL(import.meta.url),
     moduleSuffix = currentModuleUrl.pathname.endsWith('.min.js') ? '.min.js' : '.js',
-    resolveLocalModule = (specifier, shared, retry) => {
+    resolveLocalModule = (specifier, retry) => {
         const resolved = new URL(specifier.replace(/\.js$/, moduleSuffix), currentModuleUrl);
         if (retry) resolved.searchParams.set('acl-retry', retry);
         return resolved.href;
     },
     importNativeModule = (specifier) => import(/* @vite-ignore */ resolveLocalModule(specifier)),
-    { getContext, importSharedImplementation } = await importNativeModule('./context.js'),
+    { importSharedImplementation } = await importNativeModule('./context.js'),
     importLocalModule = (specifier) => importSharedImplementation(resolveLocalModule(specifier)),
-    importDeferredLocalModule = (specifier, shared, retry) =>
-        importSharedImplementation(resolveLocalModule(specifier, shared, retry)),
     runtimeModulePromises = new Map(),
     runtimeModuleAttempts = new Map(),
-    loadRuntimeModule = (specifier, shared, retry) => {
+    loadRuntimeModule = (specifier) => {
         if (runtimeModulePromises.has(specifier)) return runtimeModulePromises.get(specifier);
         // Share one deferred module request and allow later retries after failure
-        const attempt = Math.max(retry || 0, runtimeModuleAttempts.get(specifier) || 0),
-            loading = importDeferredLocalModule(specifier, shared, attempt).catch((error) => {
+        const attempt = runtimeModuleAttempts.get(specifier) || 0,
+            loading = importSharedImplementation(resolveLocalModule(specifier, attempt)).catch((error) => {
                 if (runtimeModulePromises.get(specifier) === loading) runtimeModulePromises.delete(specifier);
                 runtimeModuleAttempts.set(specifier, attempt + 1);
                 if (error instanceof ACLLoadError) throw error;
@@ -37,20 +35,19 @@ const currentModuleUrl = new URL(import.meta.url),
     [
         {
             ACL_VERSION,
-            HTMLElementBase,
             getTemplateCacheNames,
             hasOwn,
             resolveComponentSource,
-            setBoundedMapEntry,
             validateCustomElementName,
             createDefaults,
+            configurationPatch,
             validateOptions,
             DEFAULT_DATA_OPTIONS,
             INTERNAL_COMPONENT_ATTRIBUTES,
             resolveDataOptionSettings,
         },
         { ACLLoadError },
-        { cloneDefinitionValue, getTemplateLoadKey, normalizeForwardEvents, parseListAttribute },
+        { cloneDefinitionValue, getTemplateLoadKey, normalizeForwardEvents },
         { parsePropDefinitions },
         { collectInlineComponentTemplates, getInlineComponentName },
     ] = await Promise.all([
@@ -61,9 +58,6 @@ const currentModuleUrl = new URL(import.meta.url),
         importLocalModule('../inline-templates.js'),
     ]);
 
-let defaultRuntime;
-export { defaultRuntime as default };
-
 // Bind implementation state to one loader context
 export const createRuntime = (context) => {
     if (context.runtime) return context.runtime;
@@ -73,7 +67,7 @@ export const createRuntime = (context) => {
     // Coalesce required component implementation activation
     const loadComponentRuntime = () => {
             if (!componentRuntimePromise) {
-                componentRuntimePromise = loadRuntimeModule('./component/lifecycle-controller.js', true).catch(
+                componentRuntimePromise = loadRuntimeModule('./component/lifecycle-controller.js').catch(
                     // Evict failed component imports so a later activation can retry
                     (error) => {
                         componentRuntimePromise = null;
@@ -85,21 +79,8 @@ export const createRuntime = (context) => {
         },
         // Provide the synchronous observability contract without loading instrumentation
         createDisabledObservability = () => ({
-            // Return an inert observability event record
-            emit(type, detail = {}, defaults = {}) {
-                return {
-                    sequence: 0,
-                    timestamp: Date.now(),
-                    type,
-                    severity: defaults.severity || (type === 'error' ? 'error' : 'info'),
-                    tagName: detail.tagName || defaults.tagName || null,
-                    phase: detail.phase || defaults.phase || null,
-                    requestId: detail.requestId || defaults.requestId || null,
-                    duration: Number.isFinite(detail.duration) ? detail.duration : null,
-                    status: detail.status ?? null,
-                    detail,
-                };
-            },
+            // The dispatchers publish DOM events independently of metrics collection
+            emit() {},
             report(level, message, error = null) {
                 // Keep disabled diagnostics best effort across restricted consoles
                 try {
@@ -185,6 +166,61 @@ export const createRuntime = (context) => {
             data: dataSettings,
         });
 
+    // Apply the same ownership rules after each optional built-in has loaded
+    const registerBuiltIn = (name, createElement) => {
+        name = validateCustomElementName(name);
+        const existing = customElements.get(name);
+        if (
+            existing &&
+            AlpineComponentLoader._isolated &&
+            existing.__aclLoaderInstance !== AlpineComponentLoader._instanceId
+        )
+            throw new ACLLoadError(`<${name}> is owned by another custom-element registry user.`, {
+                code: 'ACL_TAG_OWNERSHIP_CONFLICT',
+                phase: 'registry',
+            });
+        if (!existing) {
+            const elementClass = createElement();
+            Object.defineProperty(elementClass, '__aclLoaderInstance', {
+                value: AlpineComponentLoader._instanceId,
+            });
+            customElements.define(name, elementClass);
+        }
+        return customElements.get(name);
+    };
+
+    // Resolve and validate settings on both sides of the deferred template import
+    const templateSettings = (settings, options) => {
+        const effectiveSettings =
+            settings === AlpineComponentLoader.globalConfig
+                ? AlpineComponentLoader.globalConfig
+                : {
+                      ...AlpineComponentLoader.globalConfig,
+                      ...(settings || {}),
+                  };
+        validateOptions(effectiveSettings);
+        if (options.signal?.aborted)
+            throw new ACLLoadError('Template loading was canceled', {
+                code: 'ACL_LOAD_CANCELED',
+                phase: 'template',
+                cause: options.signal.reason,
+            });
+        return effectiveSettings;
+    };
+
+    // Visit each dependency once in caller order, even if a root is excluded from the result
+    const dependencyOrder = (roots) => {
+        const visited = new Set(),
+            visit = (tag) => {
+                if (visited.has(tag)) return;
+                // The registry validates acyclic manifests before registration
+                for (const dependency of AlpineComponentLoader._manifestDependencies.get(tag) || []) visit(dependency);
+                visited.add(tag);
+            };
+        roots.forEach(visit);
+        return [...visited];
+    };
+
     class AlpineComponentLoader {
         static _instanceId = context.id;
 
@@ -198,8 +234,6 @@ export const createRuntime = (context) => {
 
         static _started = false;
 
-        static _starting = null;
-
         static _registry = new Map();
 
         static _manifestDependencies = new Map();
@@ -207,10 +241,6 @@ export const createRuntime = (context) => {
         static _manifestGroups = new Map();
 
         static _skeletonRegistry = new Map();
-
-        static _debugger = false;
-
-        static _templateObserver = null;
 
         static _prefetchController = null;
 
@@ -241,59 +271,6 @@ export const createRuntime = (context) => {
             _templateCacheExpire: 15 * 60 * 1000,
         };
 
-        // Run this operation
-        static async start() {
-            AlpineComponentLoader._assertActive();
-            // Initialize registration and cache state through one shared startup transaction
-            if (
-                typeof window === 'undefined' ||
-                typeof document === 'undefined' ||
-                typeof customElements === 'undefined' ||
-                typeof HTMLElement === 'undefined'
-            )
-                throw new ACLLoadError('AlpineComponentLoader.start() requires browser DOM APIs.', {
-                    code: 'ACL_ENVIRONMENT_UNAVAILABLE',
-                    phase: 'environment',
-                });
-            if (AlpineComponentLoader._started) return;
-            if (AlpineComponentLoader._starting) return AlpineComponentLoader._starting;
-            // Share one startup transaction across callers until registration completes or fails
-            AlpineComponentLoader._starting = (async () => {
-                // Run the deferred operation
-                try {
-                    // Remove stale template cache buckets before registration
-                    await AlpineComponentLoader.pruneCaches();
-                } catch (e) {
-                    AlpineComponentLoader._report('warn', '[ACL] Failed to prune template caches.', e, {
-                        phase: 'cache',
-                    });
-                }
-                // Register definitions queued before startup before installing built-in tags
-                AlpineComponentLoader._registerDefinitions();
-                // Install the default declarative and dynamic custom elements
-                await AlpineComponentLoader.registerComponent();
-                await AlpineComponentLoader.registerDynamicLoader();
-                await AlpineComponentLoader.registerTemplates();
-                // Register inline and declarative definitions discovered during startup
-                AlpineComponentLoader._registerDefinitions();
-                AlpineComponentLoader._started = true;
-                if (AlpineComponentLoader.globalConfig.adaptivePrefetch)
-                    await AlpineComponentLoader.observePrefetch(
-                        AlpineComponentLoader.globalConfig.adaptivePrefetch === true
-                            ? {}
-                            : AlpineComponentLoader.globalConfig.adaptivePrefetch,
-                    );
-                AlpineComponentLoader._starting = null;
-            })();
-            // Guard the start operation against runtime failures
-            try {
-                return await AlpineComponentLoader._starting;
-            } catch (e) {
-                AlpineComponentLoader._starting = null;
-                throw e;
-            }
-        }
-
         static async pruneCaches(
             prefix = AlpineComponentLoader.globalConfig._templateCachePrefix,
             current = AlpineComponentLoader.globalConfig._templateCacheKey,
@@ -309,27 +286,8 @@ export const createRuntime = (context) => {
                     // Select matching items
                     (key) => key !== current,
                 );
-            if (context.templateCacheRuntime) {
-                const {
-                    invalidateTemplateCacheHandle,
-                    invalidateTemplateCacheIndex,
-                    openTemplateCache,
-                    settleTemplateCacheWrites,
-                } = context.templateCacheRuntime;
-                await Promise.all(
-                    staleKeys.map(async (key) => {
-                        // Drain detached access writes before deleting one stale bucket
-                        try {
-                            const cache = await openTemplateCache(key);
-                            await settleTemplateCacheWrites(cache);
-                            invalidateTemplateCacheIndex(cache);
-                        } catch {
-                            // Continue with explicit bucket deletion when a handle cannot open
-                        }
-                        invalidateTemplateCacheHandle(key);
-                    }),
-                );
-            }
+            if (context.templateCacheRuntime)
+                await Promise.all(staleKeys.map(context.templateCacheRuntime.releaseTemplateCacheBucket));
             return await Promise.all(
                 staleKeys.map(
                     // Transform the current item
@@ -458,10 +416,6 @@ export const createRuntime = (context) => {
             return loadRuntimeModule(specifier);
         }
 
-        static _templateLoadKey(source, settings) {
-            return getTemplateLoadKey(source, settings);
-        }
-
         static async _loadTemplateCacheModule() {
             return (context.templateCacheRuntime ||= await loadRuntimeModule('./template-cache.js'));
         }
@@ -475,39 +429,12 @@ export const createRuntime = (context) => {
                 }));
         }
 
-        static _loadEnvironment(retry) {
-            return loadRuntimeModule('./environment.js', true, retry).then(
-                (module) => (AlpineComponentLoader._environment = module),
-            );
-        }
-
         static config(options) {
             // Merge global options and synchronize dependent runtime controllers
             if (!options || typeof options !== 'object' || Array.isArray(options))
                 throw new TypeError('[ACL] config() expects an options object.');
             const current = AlpineComponentLoader.globalConfig,
-                next = { ...options };
-            [
-                'data',
-                'hooks',
-                'attributes',
-                'errorCss',
-                'events',
-                'security',
-                'observability',
-                'adaptivePrefetch',
-                'hydrationScheduler',
-            ].forEach((key) => {
-                // Process the current item
-                if (hasOwn(options, key))
-                    next[key] =
-                        options[key] === false
-                            ? false
-                            : {
-                                  ...(current[key] || {}),
-                                  ...(options[key] || {}),
-                              };
-            });
+                next = configurationPatch(current, options);
             validateOptions({
                 ...current,
                 ...next,
@@ -570,19 +497,7 @@ export const createRuntime = (context) => {
             // Resolve direct or transitive dependencies for one component
             const root = String(tagName || '').toLowerCase(),
                 direct = AlpineComponentLoader._manifestDependencies.get(root) || [];
-            if (!transitive) return [...direct];
-            const selected = new Set(),
-                visit = (tag) => {
-                    // Visit
-                    for (const dependency of AlpineComponentLoader._manifestDependencies.get(tag) || []) {
-                        if (!selected.has(dependency)) {
-                            visit(dependency);
-                            selected.add(dependency);
-                        }
-                    }
-                };
-            visit(root);
-            return [...selected];
+            return transitive ? dependencyOrder(direct) : [...direct];
         }
 
         static async registerSkeletonManifest(manifest) {
@@ -604,73 +519,19 @@ export const createRuntime = (context) => {
         static async registerComponent(name = AlpineComponentLoader.globalConfig.defaultComponentName) {
             // Define the default declarative component custom element
             const { createDeclarativeLoader } = await loadRuntimeModule('../elements/declarative.js');
-            name = validateCustomElementName(name);
-            const existing = customElements.get(name);
-            if (
-                existing &&
-                AlpineComponentLoader._isolated &&
-                existing.__aclLoaderInstance !== AlpineComponentLoader._instanceId
-            )
-                throw new ACLLoadError(`<${name}> is owned by another custom-element registry user.`, {
-                    code: 'ACL_TAG_OWNERSHIP_CONFLICT',
-                    phase: 'registry',
-                });
-            if (!existing) {
-                const elementClass = createDeclarativeLoader(AlpineComponentLoader);
-                Object.defineProperty(elementClass, '__aclLoaderInstance', {
-                    value: AlpineComponentLoader._instanceId,
-                });
-                customElements.define(name, elementClass);
-            }
-            return customElements.get(name);
+            return registerBuiltIn(name, () => createDeclarativeLoader(AlpineComponentLoader));
         }
 
         static async registerDynamicLoader(name = AlpineComponentLoader.globalConfig.defaultDynamicName) {
-            // Define the dynamic component loader custom element
+            // Keep each built-in import independently discoverable by the module graph
             const { createDynamicLoader } = await loadRuntimeModule('../elements/dynamic.js');
-            name = validateCustomElementName(name);
-            const existing = customElements.get(name);
-            if (
-                existing &&
-                AlpineComponentLoader._isolated &&
-                existing.__aclLoaderInstance !== AlpineComponentLoader._instanceId
-            )
-                throw new ACLLoadError(`<${name}> is owned by another custom-element registry user.`, {
-                    code: 'ACL_TAG_OWNERSHIP_CONFLICT',
-                    phase: 'registry',
-                });
-            if (!existing) {
-                const elementClass = createDynamicLoader(AlpineComponentLoader);
-                Object.defineProperty(elementClass, '__aclLoaderInstance', {
-                    value: AlpineComponentLoader._instanceId,
-                });
-                customElements.define(name, elementClass);
-            }
-            return customElements.get(name);
+            return registerBuiltIn(name, () => createDynamicLoader(AlpineComponentLoader));
         }
 
-        // Run this operation
         static async registerErrorBoundary(name = AlpineComponentLoader.globalConfig.defaultBoundaryName) {
+            // Boundaries do not need the loader to construct their element class
             const { createErrorBoundary } = await loadRuntimeModule('../elements/boundary.js');
-            name = validateCustomElementName(name);
-            const existing = customElements.get(name);
-            if (
-                existing &&
-                AlpineComponentLoader._isolated &&
-                existing.__aclLoaderInstance !== AlpineComponentLoader._instanceId
-            )
-                throw new ACLLoadError(`<${name}> is owned by another custom-element registry user.`, {
-                    code: 'ACL_TAG_OWNERSHIP_CONFLICT',
-                    phase: 'registry',
-                });
-            if (!existing) {
-                const elementClass = createErrorBoundary();
-                Object.defineProperty(elementClass, '__aclLoaderInstance', {
-                    value: AlpineComponentLoader._instanceId,
-                });
-                customElements.define(name, elementClass);
-            }
-            return customElements.get(name);
+            return registerBuiltIn(name, createErrorBoundary);
         }
 
         static _registerDefinition(tagName) {
@@ -724,7 +585,11 @@ export const createRuntime = (context) => {
                         const tagName = getInlineComponentName(tpl);
                         if (!tagName) return null;
                         // Parse template-level prop definitions into component attributes
-                        const config = readDeclarativeOptionSettings(tpl, AlpineComponentLoader.globalConfig);
+                        const config = readDeclarativeOptionSettings(
+                            tpl,
+                            AlpineComponentLoader.globalConfig,
+                            AlpineComponentLoader,
+                        );
                         // Guard the register templates operation against runtime failures
                         try {
                             config.attributes = parsePropDefinitions(tpl.getAttribute('acl-props') || '{}');
@@ -745,55 +610,6 @@ export const createRuntime = (context) => {
                     }),
                 );
             return constructors.filter(Boolean);
-        }
-
-        static observeTemplates(options = {}) {
-            // Watch dynamic DOM additions for inline component definitions
-            if (typeof document === 'undefined' || typeof MutationObserver === 'undefined')
-                throw new ACLLoadError('Template observation requires MutationObserver.', {
-                    code: 'ACL_ENVIRONMENT_UNAVAILABLE',
-                    phase: 'environment',
-                });
-            const root = options.root ?? document.documentElement,
-                subtree = options.subtree ?? true;
-            AlpineComponentLoader.stopObservingTemplates();
-            // Scan only added element subtrees so observation cost scales with actual insertions
-            const observer = new MutationObserver(
-                // Process observed DOM mutations
-                (mutations) =>
-                    mutations.forEach((mutation) => {
-                        // Process the current item
-                        mutation.addedNodes.forEach((node) => {
-                            // Process the current item
-                            if (node.nodeType === Node.ELEMENT_NODE)
-                                void AlpineComponentLoader.registerTemplates(node).catch((error) =>
-                                    AlpineComponentLoader._report(
-                                        'warn',
-                                        '[ACL] Failed to register an observed inline template.',
-                                        error,
-                                        { phase: 'template-observer' },
-                                    ),
-                                );
-                        });
-                    }),
-            );
-            observer.observe(root, {
-                childList: true,
-                subtree,
-            });
-            AlpineComponentLoader._templateObserver = observer;
-            return () => {
-                // Stop only the observer installed for this caller
-                if (AlpineComponentLoader._templateObserver !== observer) return;
-                observer.disconnect();
-                AlpineComponentLoader._templateObserver = null;
-            };
-        }
-
-        static stopObservingTemplates() {
-            // Disconnect the inline-template mutation observer
-            AlpineComponentLoader._templateObserver?.disconnect();
-            AlpineComponentLoader._templateObserver = null;
         }
 
         static async observePrefetch(options = {}) {
@@ -883,20 +699,11 @@ export const createRuntime = (context) => {
 
         static async prefetchGraph(tagNames, { concurrency = 4, includeRoots = true, signal } = {}) {
             // Prefetch component roots and their manifest dependency graph
-            const roots = Array.from(
-                    tagNames || [],
-                    // Transform the current item
-                    (tag) => String(tag).toLowerCase(),
-                ),
-                selected = new Set(),
-                visit = (tag) => {
-                    // Visit
-                    for (const dependency of AlpineComponentLoader._manifestDependencies.get(tag) || [])
-                        visit(dependency);
-                    if ((includeRoots || !roots.includes(tag)) && AlpineComponentLoader._registry.has(tag))
-                        selected.add(tag);
-                };
-            roots.forEach(visit);
+            const roots = new Set(Array.from(tagNames || [], (tag) => String(tag).toLowerCase())),
+                selected = dependencyOrder(roots).filter(
+                    // Exclude all requested roots even when one is another root's dependency
+                    (tag) => (includeRoots || !roots.has(tag)) && AlpineComponentLoader._registry.has(tag),
+                );
             return await AlpineComponentLoader.prefetchAll(selected, {
                 concurrency,
                 signal,
@@ -960,20 +767,7 @@ export const createRuntime = (context) => {
 
         static async loadTemplate(source, settings = AlpineComponentLoader.globalConfig, options = {}) {
             // Resolve fetch sanitize and cache one component template
-            const effectiveSettings =
-                settings === AlpineComponentLoader.globalConfig
-                    ? AlpineComponentLoader.globalConfig
-                    : {
-                          ...AlpineComponentLoader.globalConfig,
-                          ...(settings || {}),
-                      };
-            validateOptions(effectiveSettings);
-            if (options.signal?.aborted)
-                throw new ACLLoadError('Template loading was canceled', {
-                    code: 'ACL_LOAD_CANCELED',
-                    phase: 'template',
-                    cause: options.signal.reason,
-                });
+            const effectiveSettings = templateSettings(settings, options);
             // Resolve direct template inputs before using the network
             if (source instanceof HTMLTemplateElement) {
                 return source.content;
@@ -991,7 +785,8 @@ export const createRuntime = (context) => {
                     throw error;
                 });
             const templates = await templateLoaderPromise;
-            return templates.loadTemplate(source, effectiveSettings, options);
+            // Activation may have changed global settings or canceled this request
+            return templates.loadTemplate(source, templateSettings(effectiveSettings, options), options);
         }
 
         static async define(tagName, source, config) {
@@ -1212,7 +1007,6 @@ export const createRuntime = (context) => {
             if (AlpineComponentLoader._disposed) return;
             AlpineComponentLoader._disposed = true;
             context.templateRequests?.dispose();
-            AlpineComponentLoader.stopObservingTemplates();
             AlpineComponentLoader.stopObservingPrefetch();
             await Promise.allSettled(
                 // Run this operation
@@ -1262,5 +1056,3 @@ export const createRuntime = (context) => {
     context.runtime = AlpineComponentLoader;
     return AlpineComponentLoader;
 };
-
-defaultRuntime = createRuntime(getContext());

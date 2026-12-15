@@ -94,8 +94,11 @@ const crawlRoutes = // Run this operation
                     // Run this operation
                     () => {
                         const found = new Set(),
+                            visited = new WeakSet(),
                             visit = // Run this operation
                                 (root) => {
+                                    if (visited.has(root)) return;
+                                    visited.add(root);
                                     root.querySelectorAll?.('[data-acl-component]').forEach(
                                         // Run this operation
                                         (element) => {
@@ -262,5 +265,3 @@ export const generateRouteManifests = // Run this operation
             dryRun,
         };
     };
-
-export default generateRouteManifests;

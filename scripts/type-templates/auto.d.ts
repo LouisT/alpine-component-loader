@@ -1,7 +1,7 @@
-export * from './index.js';
+import type { ACLComponentOptions } from './index.js';
 
-import type AlpineComponentLoaderClass from './index.d.ts';
-import type { ACLComponentOptions } from './index.d.ts';
+export { default, ACLLoadError, createIndexedDBPersistenceAdapter } from './index.js';
+export type * from './index.js';
 
 export function startAutoLoader(): Promise<void>;
 
@@ -10,6 +10,3 @@ declare global {
         AlpineComponentLoaderConfig?: Partial<ACLComponentOptions>;
     }
 }
-
-declare const AlpineComponentLoader: typeof AlpineComponentLoaderClass;
-export default AlpineComponentLoader;

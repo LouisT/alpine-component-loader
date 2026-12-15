@@ -187,4 +187,3 @@ export const withComponentForm = (Base, { AlpineComponentLoader, settings, tagNa
             this._syncFormState();
         }
     };
-export default withComponentForm;

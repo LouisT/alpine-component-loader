@@ -2,7 +2,7 @@
 // Copyright (c) LouisT
 // Licensed under the MIT license in the repository root
 
-const moduleSuffix = new URL(import.meta.url).pathname.endsWith('.min.js') ? '.min.js' : '.js', importLocalModule = (specifier)=>import(/* @vite-ignore */ specifier.replace(/\.js$/, moduleSuffix)), [{ HTMLElementBase }, { INTERNAL_COMPONENT_ATTRIBUTES, readDeclarativeOptionSettings }, { parsePropDefinitions }, { parseJson, parseListAttribute, resolveWindowPath }] = await Promise.all([
+const moduleSuffix = new URL(import.meta.url).pathname.endsWith('.min.js') ? '.min.js' : '.js', importLocalModule = (specifier)=>import(/* @vite-ignore */ specifier.replace(/\.js$/, moduleSuffix)), [{ HTMLElementBase }, { INTERNAL_COMPONENT_ATTRIBUTES, readDeclarativeOptionSettings }, { parsePropDefinitions }, { parseListAttribute, resolveWindowPath }] = await Promise.all([
     importLocalModule('../runtime/config.js'),
     importLocalModule('../runtime/data-options.js'),
     importLocalModule('../runtime/props.js'),
@@ -57,7 +57,7 @@ export const createDeclarativeLoader = (loaderClass)=>class AlpineDeclarativeLoa
                 return;
             }
             // Merge descriptor-driven data controls with the remaining declarative-only options
-            const declaredProps = parsePropDefinitions(this.getAttribute('acl-props') || '{}'), declarativeOptions = readDeclarativeOptionSettings(this, loaderClass.globalConfig), config = {
+            const declaredProps = parsePropDefinitions(this.getAttribute('acl-props') || '{}'), declarativeOptions = readDeclarativeOptionSettings(this, loaderClass.globalConfig, loaderClass), config = {
                 shadow: this.hasAttribute('shadow') ? this.getAttribute('shadow') !== 'false' : loaderClass.globalConfig.shadow,
                 loading: this.getAttribute('loading') || 'eager',
                 ...declarativeOptions,

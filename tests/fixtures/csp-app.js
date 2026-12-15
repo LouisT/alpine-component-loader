@@ -11,7 +11,6 @@ const waitForAlpine = async () => {
 };
 
 await waitForAlpine();
-AlpineComponentLoader.config({ autoStart: false });
 
 // Register the component entirely through CSP-compatible Alpine expressions
 const template = document.createElement('template');

@@ -167,7 +167,7 @@ AlpineComponentLoader.define('strict-progress', 'strict-progress.html', {
 
 AlpineComponentLoader.define('external-icon', 'external-icon.html', {
     shadow: true,
-    externalCss: ['https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css'],
+    externalCss: ['https://cdnjs.cloudflare.com/ajax/libs/font-awesome/7.3.1/css/all.min.css'],
     attributes: {
         icon: String,
         label: String,
@@ -176,7 +176,7 @@ AlpineComponentLoader.define('external-icon', 'external-icon.html', {
 
 AlpineComponentLoader.define('confetti-btn', 'x-confetti.html', {
     shadow: true,
-    externalScripts: ['https://cdn.jsdelivr.net/npm/canvas-confetti@1.6.0/dist/confetti.browser.min.js'],
+    externalScripts: ['https://cdn.jsdelivr.net/npm/canvas-confetti@1.9.4/dist/confetti.browser.min.js'],
 });
 
 AlpineComponentLoader.define('boundary-demo', '#tpl-fallback-error', {

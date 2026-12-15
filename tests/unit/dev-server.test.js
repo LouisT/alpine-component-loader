@@ -1,15 +1,18 @@
 import assert from 'node:assert/strict';
+import { createServer } from 'node:http';
 import { mkdtemp, mkdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { join, resolve } from 'node:path';
+import { join, resolve, sep } from 'node:path';
 import { afterEach, test } from 'node:test';
 import {
     applyProjectConfiguration,
     parseCLIArguments,
     resolveServeTarget,
+    runCLI,
     resolveSkeletonTarget,
 } from '../../bin/alpine-component-loader.mjs';
 import {
+    createACLDevHMR,
     createRecursiveWatcher,
     diffInlineTemplates,
     injectHMRBootstrap,
@@ -21,8 +24,8 @@ import {
     generateComponentManifest,
     initializeComponent,
     validateProject,
-    writeProjectFile,
 } from '../../server/project-tools.mjs';
+import { writeProjectFile } from '../../server/file-writer.mjs';
 import { generateOfflineBundle } from '../../server/offline-generator.mjs';
 import { alpineRuntime } from '../../scripts/alpine-runtime.mjs';
 
@@ -122,7 +125,7 @@ test('HTML injection handles malformed maps and documents without head, body, or
     assert.match(invalidShape, /data-acl-hmr-importmap/);
 });
 
-test('inline template inspection isolates content-only edits conservatively', () => {
+test('inline template inspection isolates content-only edits conservatively', async () => {
     // Exercise declarative and selector-backed templates inside one complete page
     const first = `<!doctype html><html><body>
         <template acl-component="inline-card" acl-props='{"count":"Number"}'><p>first</p></template>
@@ -130,14 +133,14 @@ test('inline template inspection isolates content-only edits conservatively', ()
         <inline-card></inline-card>
     </body></html>`,
         second = first.replace('<p>first</p>', '<p>second</p>'),
-        inspected = inspectInlineTemplates(first);
+        inspected = await inspectInlineTemplates(first);
     assert.equal(inspected.errors.length, 0);
     assert.deepEqual([...inspected.templates.keys()], ['component:inline-card', 'id:shadow-card']);
-    assert.deepEqual(diffInlineTemplates(first, first), {
+    assert.deepEqual(await diffInlineTemplates(first, first), {
         mode: 'none',
         templates: [],
     });
-    assert.deepEqual(diffInlineTemplates(first, second), {
+    assert.deepEqual(await diffInlineTemplates(first, second), {
         mode: 'inline',
         templates: [
             {
@@ -147,35 +150,41 @@ test('inline template inspection isolates content-only edits conservatively', ()
             },
         ],
     });
-    assert.equal(diffInlineTemplates(first, second.replace('<inline-card>', '<main><inline-card>')).mode, 'reload');
     assert.equal(
-        diffInlineTemplates(first, second.replace('acl-props=', 'data-contract="changed" acl-props=')).mode,
+        (await diffInlineTemplates(first, second.replace('<inline-card>', '<main><inline-card>'))).mode,
         'reload',
     );
     assert.equal(
-        diffInlineTemplates(first, second.replace('</body>', '<template id="new-card"></template></body>')).mode,
+        (await diffInlineTemplates(first, second.replace('acl-props=', 'data-contract="changed" acl-props='))).mode,
         'reload',
     );
     assert.equal(
-        diffInlineTemplates(
-            first,
-            second.replace('</body>', '<template acl-component="inline-card"></template></body>'),
+        (await diffInlineTemplates(first, second.replace('</body>', '<template id="new-card"></template></body>')))
+            .mode,
+        'reload',
+    );
+    assert.equal(
+        (
+            await diffInlineTemplates(
+                first,
+                second.replace('</body>', '<template acl-component="inline-card"></template></body>'),
+            )
         ).mode,
         'reload',
     );
 });
 
-test('inline template inspection treats x-acl as a component identity', () => {
+test('inline template inspection treats x-acl as a component identity', async () => {
     // Exercise concise component markers and conservative contract changes
     const first = `<!doctype html><html><body>
         <template x-acl="profile-template" data-src="/api/profile"><p>first</p></template>
         <profile-template></profile-template>
     </body></html>`,
         second = first.replace('<p>first</p>', '<p>second</p>'),
-        inspected = inspectInlineTemplates(first);
+        inspected = await inspectInlineTemplates(first);
     assert.equal(inspected.errors.length, 0);
     assert.deepEqual([...inspected.templates.keys()], ['component:profile-template']);
-    assert.deepEqual(diffInlineTemplates(first, second), {
+    assert.deepEqual(await diffInlineTemplates(first, second), {
         mode: 'inline',
         templates: [
             {
@@ -186,15 +195,15 @@ test('inline template inspection treats x-acl as a component identity', () => {
         ],
     });
     assert.equal(
-        diffInlineTemplates(first, second.replace('data-src=', 'data-target="profile" data-src=')).mode,
+        (await diffInlineTemplates(first, second.replace('data-src=', 'data-target="profile" data-src='))).mode,
         'reload',
     );
     const conflicting = first.replace(
         'x-acl="profile-template"',
         'acl-component="legacy-profile" x-acl="profile-template"',
     );
-    assert.ok(inspectInlineTemplates(conflicting).errors.length > 0);
-    assert.equal(diffInlineTemplates(first, conflicting).mode, 'reload');
+    assert.ok((await inspectInlineTemplates(conflicting)).errors.length > 0);
+    assert.equal((await diffInlineTemplates(first, conflicting)).mode, 'reload');
 });
 
 test('CLI parser uses the invocation directory and validates its command shape', () => {
@@ -1128,4 +1137,154 @@ test('recursive watcher validates polling and supports disabled safety scans wit
     assert.equal(watcher.pollInterval, 0);
     watcher.close();
     watcher.close();
+});
+
+test('embedded and CLI HMR independently track revisions and preserve page reload semantics', async (t) => {
+    // Give both integrations the same source and a separate revision history
+    const root = await createProject(),
+        file = join(root, 'index.html'),
+        html = '<!doctype html><body><template acl-component="live-card"><b>first</b></template></body>',
+        classifications = [],
+        gate = Promise.withResolvers(),
+        ready = Promise.withResolvers();
+    await writeFile(file, html);
+    const cli = await startACLDevServer({
+        root,
+        watchFiles: false,
+        port: 0,
+    });
+    applications.add(cli);
+    const embedded = await createACLDevHMR({
+        root,
+        watchFiles: false,
+        pageSources: [
+            {
+                path: 'index.html',
+                source: cli.indexUrl,
+            },
+        ],
+        // Simulate an asynchronous SSR cache invalidation
+        async onFileChange(path, change) {
+            classifications.push(change.classification);
+            ready.resolve(path);
+            await gate.promise;
+        },
+    });
+    applications.add(embedded);
+    const server = createServer(async (request, response) => {
+        // Unhandled application routes still belong to the embedding server
+        if (!(await embedded.handleRequest(request, response))) response.end('application');
+    });
+    // Wait for the embedding server to acquire its own port
+    await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+    t.after(() => {
+        // End event streams before closing the embedding server
+        embedded.close();
+        server.close();
+    });
+    const origin = 'http://127.0.0.1:' + server.address().port;
+    assert.equal(await (await fetch(origin + '/')).text(), 'application');
+    await writeFile(file, html.replace('first', 'second'));
+    const pending = embedded.broadcastChange(cli.indexPath),
+        update = await cli.broadcastChange(cli.indexPath);
+    assert.equal(update.message.type, 'acl:inline-template-changed');
+    assert.equal(await ready.promise, cli.indexPath);
+    assert.equal((await fetch(origin + update.message.url)).status, 404);
+    gate.resolve();
+    assert.deepEqual(await pending, update);
+    const url = origin + update.message.url;
+    assert.equal((await fetch(url, { method: 'HEAD' })).status, 200);
+    assert.equal((await fetch(url, { method: 'POST' })).status, 405);
+    assert.deepEqual(await (await fetch(url)).json(), await (await fetch(cli.origin + update.message.url)).json());
+    assert.equal(await embedded.broadcastChange(cli.indexPath), null);
+    assert.deepEqual(classifications, ['inline', 'none']);
+    await rm(file);
+    assert.equal((await cli.broadcastChange(cli.indexPath)).message.type, 'acl:page-reload');
+    await writeFile(file, html);
+    assert.equal((await cli.broadcastChange(cli.indexPath)).message.type, 'acl:page-reload');
+    const closing = cli.close();
+    assert.equal(closing, cli.close());
+    await closing;
+    assert.equal((await fetch(url)).status, 200);
+});
+
+test('watch precedence recognizes both flag forms and preserves zero and raw argument metadata', async () => {
+    // Keep an equals sign in the config filename while parsing its option
+    const root = await createProject(),
+        config = join(root, 'watch=options.mjs');
+    await writeFile(config, 'export default { watch: { debounce: 33, pollInterval: 44 } };');
+    const argv = ['watch', '--config=' + config, '--debounce', '0', '--poll-interval=0'],
+        parsed = parseCLIArguments(argv, root),
+        explicit = await applyProjectConfiguration(parsed),
+        inherited = await applyProjectConfiguration(parseCLIArguments(['watch', '--config', config], root));
+    assert.deepEqual(parsed.rawArguments, argv);
+    assert.equal(Object.keys(parsed).includes('rawArguments'), false);
+    assert.deepEqual([explicit.debounce, explicit.pollInterval], [0, 0]);
+    assert.deepEqual([inherited.debounce, inherited.pollInterval], [33, 44]);
+});
+
+test('project CLI preserves explicit destinations and reports manifest, route and offline results', async (t) => {
+    // Exercise the project config prepass independently of the offline policy option
+    const root = await createProject(),
+        config = join(root, 'acl.config.mjs'),
+        manifest = join(root, 'components.json'),
+        policy = join(root, 'offline.json'),
+        directory = join(root, 'ui'),
+        output = join(root, 'explicit=output'),
+        log = [];
+    await mkdir(directory);
+    await writeFile(join(directory, 'user-card.html'), '<p x-text="$props.title"></p>');
+    await writeFile(
+        manifest,
+        JSON.stringify({
+            version: 1,
+            components: { 'legacy-card': 'components/card.html' },
+        }),
+    );
+    await writeFile(policy, '{"version":1,"activation":"prompt"}');
+    await writeFile(
+        config,
+        `export default {
+        components: { directory: './ui', manifest: './components.json', inference: 'off' },
+        routes: { outDir: './routes', entries: [{ key: 'main', components: ['user-card', 'missing-card'] }] },
+        offline: { outDir: './ignored' }
+    };`,
+    );
+    t.mock.method(process.stdout, 'write', (value) => {
+        // Capture the user-facing file list and warnings for each command
+        log.push(String(value));
+        return true;
+    });
+    const updated = await runCLI(['manifest', directory, '--config=' + config, '--infer', 'report', '--update']);
+    assert.equal(updated.inference, 'report');
+    assert.ok(updated.manifest.components['legacy-card']);
+    assert.match(log.join(''), /Warning: Preserved <legacy-card>/);
+    assert.match(log.join(''), /ACL_INFERRED_PROPS/);
+    assert.ok(updated.changes.length > 0);
+    const routes = await runCLI(['routes', '--config', config, '--dry-run']),
+        overridden = await applyProjectConfiguration(
+            parseCLIArguments(['routes', '--config', config, '--route=/a?key=value', '--route', '/b'], root),
+        );
+    assert.deepEqual(routes.index.routes.main.components, ['user-card']);
+    assert.match(log.join(''), /Warning: .*unknown component <missing-card>/);
+    assert.deepEqual(
+        // Route values retain equals signs and the user's ordering
+        overridden.entries.map((entry) => entry.key),
+        ['/a?key=value', '/b'],
+    );
+    const offline = await runCLI([
+        'offline',
+        manifest,
+        '--project-config=' + config,
+        '--config',
+        policy,
+        '--out-dir=' + output,
+    ]);
+    assert.equal(offline.files.length, 2);
+    // Check the explicit paths were both written and reported to the caller
+    for (const file of offline.files) {
+        assert.ok(file.startsWith(output + sep));
+        assert.ok(log.includes('[ACL Offline] File: ' + file + '\n'));
+        assert.ok((await readFile(file)).length);
+    }
 });

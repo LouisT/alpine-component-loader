@@ -134,7 +134,7 @@ const workbenchScanner = mountAccessibilityScanner({
     runtimeUrl = new URL('../../dist/index.min.js', location.href).href,
     devRuntimeUrl = new URL('../../dist/dev.min.js', location.href).href,
     a11yScannerUrl = new URL('../../dist/a11y-scanner.min.js', location.href).href,
-    alpineUrl = 'https://cdn.jsdelivr.net/npm/alpinejs@3.17.4/dist/cdn.min.js';
+    alpineUrl = 'https://cdn.jsdelivr.net/npm/alpinejs@3.17.6/dist/cdn.min.js';
 
 let selectedSampleEntry = 'default',
     previewPolyfills = false,

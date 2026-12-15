@@ -68,7 +68,7 @@ export interface ACLSSRRendererOptions {
         allowSensitiveHeaders?: boolean;
     };
     security?: {
-        urlPolicy?: (url: string, context: Record<string, unknown>) => boolean;
+        urlPolicy?: (url: string, context: Record<string, unknown> & { element: string; attribute: string }) => boolean;
     };
 }
 
@@ -91,6 +91,11 @@ export interface ACLSSRRenderer {
 }
 
 export function createSSRRenderer(options: ACLSSRRendererOptions): ACLSSRRenderer;
+export function sanitizeSSRHtml(
+    html: string,
+    security?: ACLSSRRendererOptions['security'],
+    context?: Record<string, unknown>,
+): string;
 
 declare const ACLSSR: { createSSRRenderer: typeof createSSRRenderer };
 export default ACLSSR;

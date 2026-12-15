@@ -5,7 +5,10 @@ data, assets, lifecycle, or persistence settings.
 
 ## Quick start
 
-Create `components/profile-card.html`:
+Start with [Alpine and the ACL import map](../README.md#quick-start). Replace the counter example with the template,
+module, and host below. Serve the directory that contains `components/` as your site root.
+
+Save the following markup as `components/profile-card.html`.
 
 ```html
 <article>
@@ -14,7 +17,7 @@ Create `components/profile-card.html`:
 </article>
 ```
 
-Define and start the component:
+Define the tag in your application module, then start the loader.
 
 ```js
 import AlpineComponentLoader from 'alpine-component-loader';
@@ -28,26 +31,30 @@ AlpineComponentLoader.define('profile-card', '/components/profile-card.html', {
 await AlpineComponentLoader.start();
 ```
 
+Place the host in the page body. You should see **Ada** and **Maintainer**. Remove the text between the tags to see the
+slot fallback, **Profile details**.
+
 ```html
 <profile-card name="Ada">Maintainer</profile-card>
 ```
 
-Call root-entry `start()` after configuration/registration. `/auto` starts on import. Definitions added after startup
-register immediately.
+The root entry waits for queued definitions during `start()`. Await `define()` to get a constructor or to handle a
+registration failure directly. Later definitions register as they resolve. `/auto` schedules startup on import. Examples
+below show alternative definitions. Use a fresh page when reusing a tag name.
 
 [Core](core.md) keeps the same component features with explicit registration. Await optional [polyfills](polyfills.md)
 before importing applications that need fallback APIs.
 
 ## Template sources and registration
 
-`define(tagName, source, options)` accepts:
+Choose a source for `define(tagName, source, options)`.
 
 - An HTTP-relative template URL such as `/components/profile-card.html`.
 - An inline `<template>` selector such as `#profile-template`.
 - An `HTMLTemplateElement`.
 - An application-specific string alias rewritten by `sourceResolver`.
 
-`define(tagName, definition)` additionally accepts an inline definition object:
+For inline HTML, pass a definition object to `define(tagName, definition)`.
 
 ```js
 AlpineComponentLoader.define('inline-message', {
@@ -62,13 +69,13 @@ AlpineComponentLoader.define('inline-message', {
 });
 ```
 
-`template` must be a non-empty HTML string; other fields are component options. Inline objects reject a third argument
+`template` must be a non-empty HTML string. Other fields are component options. Inline objects reject a third argument
 and skip fetching/persistent URL caching. Use selectors to share authored templates or URLs for independent deployment.
 
 Inline objects, selectors, and `x-acl` are browser authoring paths with normal component features. SSR and generated
 offline graphs require manifest URL sources.
 
-For an inline definition:
+To reuse an existing DOM template, give it an ID and pass its selector as the source.
 
 ```html
 <template id="status-badge-template">
@@ -87,8 +94,8 @@ definitions without touching internal registries.
 
 ### Resolve application-specific sources
 
-Synchronous `sourceResolver` runs before `basePath`, with the source and frozen `tagName`, `config`, `globalConfig`, and
-`loader` context:
+ACL calls `sourceResolver` synchronously before applying `basePath`. It receives the source and a frozen context with
+`tagName`, `config`, `globalConfig`, and `loader`.
 
 ```js
 AlpineComponentLoader.config({
@@ -106,12 +113,12 @@ AlpineComponentLoader.define('notice-card', 'design:notice');
 // Fetches /components/design-system/notice.html
 ```
 
-Return a string/template element, or a falsy value to keep the source. `basePath` prefixes relative strings only;
-absolute/root/protocol-relative URLs, selectors, and template elements remain unchanged.
+Return a string/template element, or a falsy value to keep the source. `basePath` prefixes relative strings only.
+Absolute/root/protocol-relative URLs, selectors, and template elements remain unchanged.
 
 ### Discover inline definitions
 
-The root entry's `start()` scans existing `template[x-acl]` and `template[acl-component]` definitions:
+At startup the root entry scans the document for `template[x-acl]` and `template[acl-component]` declarations.
 
 ```html
 <template x-acl="inline-counter" acl-props='{ "count": { "type": "Number", "default": 0 } }'>
@@ -122,12 +129,12 @@ The root entry's `start()` scans existing `template[x-acl]` and `template[acl-co
 ```
 
 `registerTemplates(root)` scans a subtree. `observeTemplates({ root, subtree })` registers future declarations and
-returns cleanup. Each loader has one observer; re-observing replaces it.
+returns cleanup. Each loader has one observer. Re-observing replaces it.
 
 Both markers accept `acl-props` and serializable data controls. They are consumed definition metadata and may coexist
 only with the same name. Registration upgrades existing and future hosts.
 
-Late observation is opt-in on root and default on `/auto`. Configure before auto import:
+Late observation is opt-in on root and default on `/auto`. Set these options before importing the auto entry.
 
 ```html
 <script>
@@ -135,38 +142,36 @@ Late observation is opt-in on root and default on `/auto`. Configure before auto
 </script>
 ```
 
-`observeTemplates: false` retains the initial scan; `autoStart: false` disables both. `stopObservingTemplates()` stops
+`observeTemplates: false` retains the initial scan. `autoStart: false` disables both. `stopObservingTemplates()` stops
 observation. HTML custom elements need paired tags.
 
 ## Register components from a manifest
 
-Use a shared manifest for SSR, offline, generated types, or dependency prefetch:
+For server-side rendering (SSR), offline support, generated types, or dependency prefetch,
+[install the CLI](../README.md#package-and-cli-installation) and generate a manifest from the directory containing
+`components/`. The following commands assume a new output file.
 
 ```bash
 npx alpine-component-loader manifest components --out acl-manifest.json
 npx alpine-component-loader validate acl-manifest.json
 ```
 
-Fetch and parse it before registration:
+Serve the result at `/acl-manifest.json`. The URL loader resolves relative template sources from the manifest response
+URL. If you already parsed the JSON, pass the object to `registerManifest()` instead.
 
 ```js
-const response = await fetch('/acl-manifest.json');
-if (!response.ok) throw new Error(`Manifest request failed: ${response.status}`);
-
-const manifest = await response.json();
-await AlpineComponentLoader.registerManifest(manifest, {
-    prefetch: ['critical'],
-    concurrency: 2,
-});
+await AlpineComponentLoader.registerManifestFrom('/acl-manifest.json');
 await AlpineComponentLoader.start();
 ```
 
-`registerManifest()` accepts objects. Generation supplies sources, dependencies, and revisions; authored
-options/metadata remain yours. See [manifest tooling](manifests-and-cli.md).
+To prefetch a group, first [declare the group](manifests-and-cli.md#complete-component-manifest), then pass
+`{ prefetch: ['critical'], concurrency: 2 }` as the second argument to `registerManifest()`. Generation supplies
+sources, dependencies, and revisions. Keep authored options and metadata in
+[sidecars](manifests-and-cli.md#generated-fields-and-authored-fields).
 
 ## Declarative proxy
 
-`<acl-component>` registers a definition and replaces itself with the resulting custom element:
+Use `<acl-component>` to register a definition in markup. The resulting custom element replaces the declaration.
 
 ```html
 <acl-component
@@ -186,17 +191,17 @@ options/metadata remain yours. See [manifest tooling](manifests-and-cli.md).
 </acl-component>
 ```
 
-`src` is required; omitted `tag` derives from its filename and must be a valid hyphenated name. New tags infer public
+`src` is required. Omitted `tag` derives from its filename and must be a valid hyphenated name. New tags infer public
 attributes as primitive/array/object props. Existing definitions win.
 
 | Proxy attribute                     | Purpose                                                                                          |
 | ----------------------------------- | ------------------------------------------------------------------------------------------------ |
 | `src`                               | Required template source.                                                                        |
 | `tag`                               | Target custom-element name.                                                                      |
-| `shadow`                            | Enable Shadow DOM; the literal value `false` disables it.                                        |
+| `shadow`                            | Enable Shadow DOM. The literal value `false` disables it.                                        |
 | `loading`                           | `eager`, `lazy`, or `idle`.                                                                      |
 | `acl-props`                         | Strict-JSON prop definitions using serialized constructor names.                                 |
-| `data-fetch-options`                | Strict-JSON base `RequestInit`; other request controls use the data attributes documented below. |
+| `data-fetch-options`                | Strict-JSON base `RequestInit`. Other request controls use the data attributes documented below. |
 | `external-css` / `external-scripts` | Strict-JSON arrays of asset strings or descriptors.                                              |
 | `forward-events`                    | Strict-JSON event-name or mapping array.                                                         |
 | `hooks`                             | Safe dotted path to an existing hook object on `window`.                                         |
@@ -211,12 +216,12 @@ Declarative settings use strict JSON, with quoted keys/strings. Parsers, validat
 migrations, and dynamic request builders belong in JavaScript.
 
 `hooks="ACLHooks.profile"` resolves a dotted identifier on `window`, blocking prototype traversal. Definition controls
-are consumed; public/runtime attributes and child nodes move to the real host with their state.
+are consumed. Public/runtime attributes and child nodes move to the real host with their state.
 
 ## Props, reactive state, and built-in helpers
 
-Props support `String`, `Number`, `Boolean`, `Array`, and `Object`, with defaults, required/nullability rules,
-reflection, allowed values, nested validation, validators, and coercers:
+Declare props as `String`, `Number`, `Boolean`, `Array`, or `Object`. You can specify defaults, required and nullable
+values, reflection, allowed values, nested validation, custom validators, and coercers.
 
 ```js
 AlpineComponentLoader.define('profile-card', '/components/profile-card.html', {
@@ -251,7 +256,8 @@ AlpineComponentLoader.define('profile-card', '/components/profile-card.html', {
 | `validator`      | Apply additional application validation.                                    |
 | `coerce`         | Convert an attribute string with `{ el, props, name, definition }` context. |
 
-Declarative arrays and objects must be strict JSON:
+Match HTML attributes to the names in `attributes`. For example, use `count="3"` for `count`. ACL reads the declared
+name directly and does not convert `user-id` to `userId`. Use strict JSON for arrays and objects.
 
 ```html
 <profile-card
@@ -263,8 +269,8 @@ Declarative arrays and objects must be strict JSON:
 ></profile-card>
 ```
 
-The same reactive `$props` object is available on the host, Alpine scope, and hook contexts. Templates need no `x-data`;
-existing capture patterns still work. Mutable defaults are cloned. Invalid values use safe defaults unless
+The same reactive `$props` object is available on the host, Alpine scope, and hook contexts. Templates need no `x-data`.
+Existing capture patterns still work. Mutable defaults are cloned. Invalid values use safe defaults unless
 `strictProps: true` makes them load errors.
 
 ```js
@@ -276,8 +282,8 @@ console.log(card.$props.name);
 Declared properties update reactive state. With `reflect`, property assignments update attributes and attribute changes
 update props. Shared fetched values are cloned per consumer.
 
-Property accessors are enumerable/configurable on the generated prototype. Reads, writes, coercion, validation, and
-reflection remain unchanged:
+Property accessors are enumerable/configurable on the generated prototype. ACL still handles reads, writes, coercion,
+validation, and reflection the same way.
 
 ```js
 const prototype = Object.getPrototypeOf(card);
@@ -288,7 +294,8 @@ console.log(Object.hasOwn(card, 'count')); // false
 console.log(countDescriptor.enumerable, countDescriptor.configurable); // true true
 ```
 
-Every component starts with these members:
+These helper names are available through `$props`. Persistence and
+[form helpers](lifecycle.md#form-associated-components) depend on the component configuration.
 
 | Member                | Behavior                                                                         |
 | --------------------- | -------------------------------------------------------------------------------- |
@@ -308,7 +315,7 @@ See [Data, caching, polling, and persistence](data.md) for cache and storage hel
 
 ## Bind an Alpine store
 
-`bindStore` or the `bind-store` host attribute replaces the component-local props object with an existing Alpine store:
+To use an existing Alpine store as the props object, set `bindStore` or the `bind-store` host attribute.
 
 ```js
 Alpine.store('theme', {
@@ -327,7 +334,7 @@ AlpineComponentLoader.define('theme-panel', '/components/theme-panel.html', {
 <theme-panel bind-store="theme"></theme-panel>
 ```
 
-Create stores before initialization. ACL seeds missing props/helpers; existing keys win, and consumers share the store.
+Create stores before initialization. ACL seeds missing props/helpers. Existing keys win, and consumers share the store.
 Missing stores report a `store` diagnostic and retain local state.
 
 ## Shadow and Light DOM
@@ -355,7 +362,7 @@ AlpineComponentLoader.define('profile-card', '/components/profile-card.html', {
 ```
 
 Use named/default `<slot>` elements to place consumer nodes. SSR supports Shadow DOM and opt-in Light DOM through
-`renderLightDom`/`lightDom`; hydration needs matching revisions. See [Light DOM SSR](ssr.md#opt-in-light-dom-ssr).
+`renderLightDom`/`lightDom`. Hydration needs matching revisions. See [Light DOM SSR](ssr.md#opt-in-light-dom-ssr).
 
 | Rendering option         | Default | Behavior                                                             |
 | ------------------------ | ------- | -------------------------------------------------------------------- |
@@ -373,7 +380,7 @@ supplied nodes arrive. Node identity is preserved and additions are observed unt
 Ordinary `<style>` elements in Light DOM templates are scoped to the component host. Shadow styles remain inside the
 shadow root. `stripStyles`, `sharedStyleSheets`, and `useConstructibleStyles` control local style handling.
 
-Load explicit dependencies with `externalCss` and `externalScripts`:
+Declare external styles and scripts in `externalCss` and `externalScripts`.
 
 ```js
 AlpineComponentLoader.define('profile-card', '/components/profile-card.html', {
@@ -384,77 +391,47 @@ AlpineComponentLoader.define('profile-card', '/components/profile-card.html', {
 ```
 
 Descriptors support `url`, `integrity`, `crossOrigin`, `referrerPolicy`, `nonce`, `timeout`, CSS `media`, and script
-`type`. Matching descriptors deduplicate; scripts keep declaration order. CSS is global with local links for Shadow DOM.
+`type`. Matching descriptors deduplicate. Scripts keep declaration order. CSS is global with local links for Shadow DOM.
 
-Assets participate in cancellation, teardown, and manifest offline graphs. External scripts are trusted dependencies;
+Assets participate in cancellation, teardown, and manifest offline graphs. External scripts are trusted dependencies.
 `executeScripts` controls only template scripts, also subject to sanitization. See [security](security.md).
 
 ## Loading and fallback UI
 
-Choose when resource work begins:
+Choose a trigger for loading resources.
 
 | `loading` mode | Behavior                                                                                      |
 | -------------- | --------------------------------------------------------------------------------------------- |
 | `eager`        | Start as soon as the host connects.                                                           |
-| `lazy`         | Wait for viewport intersection; use eager loading when `IntersectionObserver` is unavailable. |
+| `lazy`         | Wait for viewport intersection. Use eager loading when `IntersectionObserver` is unavailable. |
 | `idle`         | Schedule through `requestIdleCallback` with a timeout fallback.                               |
 
 Deferred/loading hosts expose `aria-busy="true"`. Loading UI remains until templates, assets, Alpine, and initial data
 settle.
 
-Supply loading UI or generate responsive skeletons:
+### Reserve space with a skeleton
+
+For a page with a visible, ready instance of each tag, [set up Playwright and Chromium](skeletons.md) and run the CLI
+from the directory containing `index.html`.
 
 ```bash
-npx alpine-component-loader skeleton ./index.html \
-  --mode manifest \
-  --out-dir skeletons
+npx alpine-component-loader skeleton ./index.html --mode css --out-dir skeletons
 ```
 
-CSS mode emits `acl-skeletons.css`. Link it early to reserve geometry before registration:
+Link the resulting stylesheet before loader JavaScript. It reserves space while the host is busy, then stops applying
+when the host becomes ready.
 
 ```html
 <link rel="stylesheet" href="/skeletons/acl-skeletons.css" />
 ```
 
-Selectors remain active while busy and stop when ready; no JavaScript registration is needed.
+Use [manifest mode](skeletons.md) to mount generated markup. Register the generated module before startup. Authored
+loading UI takes precedence, and late registration affects only future eligible loads. The
+[skeleton guide](skeletons.md) covers output modes, colors, capture limits, partial results, and replacement safeguards.
 
-The `manifest` mode writes a JavaScript skeleton manifest and reservation stylesheet. Register both before startup:
+### Handle an initial failure
 
-```js
-import AlpineComponentLoader from 'alpine-component-loader';
-import skeletons from './skeletons/acl-skeletons.generated.js';
-import './skeletons/acl-skeletons.generated.css';
-
-await AlpineComponentLoader.registerSkeletonManifest(skeletons);
-await AlpineComponentLoader.start();
-```
-
-Generated UI applies only without authored loading UI. `--mode css` emits standalone CSS; `--mode both` adds the
-registered manifest.
-
-| Mode       | Files                                   | Integration                                                                        |
-| ---------- | --------------------------------------- | ---------------------------------------------------------------------------------- |
-| `css`      | `acl-skeletons.css`                     | Link one stylesheet before loader JavaScript.                                      |
-| `manifest` | `acl-skeletons.generated.js` and `.css` | Import the reservation CSS and register the generated module.                      |
-| `both`     | All three files                         | Produce both choices; integrate one workflow rather than loading both stylesheets. |
-
-Capture selects the first ready visible instance per tag at configured viewports/routes. Failures prevent output unless
-`--allow-partial` is set. See [capture options](skeletons.md) for filtering, limits, and regeneration.
-
-Output contains anonymous rectangles, never text, values, URLs, IDs, events, or DOM structure. Fixture data still
-affects dimensions. Only recognized generated files are replaced unless `--force` is set. Late manifest registration
-affects future eligible loads.
-
-Customize the standalone colors with:
-
-```css
-:root {
-    --acl-skeleton-base: #dbe3ec;
-    --acl-skeleton-highlight: rgba(255, 255, 255, 0.7);
-}
-```
-
-Provide a recoverable fallback for an initial template or data failure:
+Show a fallback with a retry action if the first template or data request fails.
 
 ```js
 AlpineComponentLoader.define('profile-card', '/components/profile-card.html', {
@@ -472,13 +449,13 @@ normal completion events. Later data failures keep the mounted UI and update `$e
 
 Without a fallback, the component emits `acl:error` and renders an accessible `role="alert"` block. `errorCss` merges
 with the built-in error styles. External loading templates apply source resolution and template caching before
-parsing/sanitization; inline loading HTML is parsed and sanitized directly. Fallback content uses template caching and
+parsing/sanitization. Inline loading HTML is parsed and sanitized directly. Fallback content uses template caching and
 the normal sanitizer, Trusted Types, script, style, and rendering pipeline. All of this work remains owned by the
 component's cancellation boundary.
 
 ## Reloading and state retention
 
-Component hosts expose `reload()`, `retry()`, and `cancel()`:
+Use `reload()`, `retry()`, and `cancel()` directly on the host.
 
 ```js
 const card = document.querySelector('profile-card');
@@ -492,8 +469,9 @@ await card.reload({
 ```
 
 Reload cancels stale template, asset, and data work. Development reloads can preserve public props, form controls,
-selection, focus, and scroll state. A disconnected host with `keep-alive` may retain state within the configured
-`keepAliveMax`; ordinary teardown releases observers, timers, listeners, persistence effects, assets, and Alpine trees.
+selection, focus, and scroll state. Use `keep-alive` to retain an initialized host across removal. For `<acl-dynamic>`,
+`keepAliveMax` limits the number of inactive children. Ordinary teardown releases observers, timers, listeners,
+persistence effects, assets, and Alpine trees.
 
 For request and cache behavior see [Data, caching, polling, and persistence](data.md). For hooks and events see
 [Lifecycle, events, and dynamic components](lifecycle.md).

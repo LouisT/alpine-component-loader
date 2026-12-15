@@ -50,9 +50,14 @@ export const prepareOfflineVariant = async (root, { includeSkeletons = false, en
         result.outputs.manifest,
     );
 };
+
+// Generate the pair from the same prepared runtime and distribution
+export const prepareOfflineVariants = async (root) => {
+    await prepareOfflineVariant(root, { entry: 'index' });
+    await prepareOfflineVariant(root);
+    process.stdout.write(`Generated root/core offline workers with Alpine ${alpineRuntime.version}.\n`);
+};
 if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1])).href) {
     await prepareAlpineRuntime();
-    await prepareOfflineVariant(resolve('.'), { entry: 'index' });
-    await prepareOfflineVariant(resolve('.'));
-    process.stdout.write(`Generated root/core offline workers with Alpine ${alpineRuntime.version}.\n`);
+    await prepareOfflineVariants(resolve('.'));
 }

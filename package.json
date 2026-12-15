@@ -1,6 +1,6 @@
 {
     "name": "alpine-component-loader",
-    "version": "1.2.0",
+    "version": "1.3.0",
     "description": "A lightweight, build-free component loader for Alpine.js.",
     "type": "module",
     "main": "./dist/index.js",
@@ -159,7 +159,7 @@
         "example:feature-lab:ssr": "node examples/feature-lab-ssr/server.mjs",
         "serve": "node ./bin/alpine-component-loader.mjs serve",
         "skeleton": "node ./bin/alpine-component-loader.mjs skeleton",
-        "build": "node scripts/generate-types.mjs && node scripts/build.mjs && node scripts/prepare-example-assets.mjs && npm run example:offline:generate",
+        "build": "node scripts/generate-types.mjs && node scripts/build.mjs --examples",
         "build:types": "node scripts/generate-types.mjs",
         "check:size": "node scripts/check-size.mjs",
         "validate": "npm run check:format && npm run check:javascript-style && npm run build && npm run test:coverage && npm run test:types && npm run test:implementation-types && npm run check:size && npm run security:static && npm run security:audit && npm run test:other-browsers && npm run test:vite-matrix && npm run benchmark && npm run check:docs && npm run check:package && npm run check:lean-install && npm run check:reproducible",
@@ -218,26 +218,25 @@
     },
     "homepage": "https://github.com/LouisT/alpine-component-loader#readme",
     "devDependencies": {
-        "@alpinejs/csp": "3.17.4",
-        "@axe-core/playwright": "4.13.0",
-        "@playwright/test": "1.64.0",
-        "@types/node": "^26.6.5",
-        "@webcomponents/webcomponentsjs": "2.8.0",
+        "@alpinejs/csp": "3.17.6",
+        "@axe-core/playwright": "4.14.1",
+        "@playwright/test": "1.66.0",
+        "@types/node": "^26.6.12",
+        "@webcomponents/webcomponentsjs": "2.8.1",
         "alpinejs-314": "npm:alpinejs@3.14.0",
-        "alpinejs-pinned": "npm:alpinejs@3.17.4",
-        "fast-check": "4.10.2",
-        "playwright": "1.64.0",
-        "playwright-core": "1.64.0",
-        "prettier": "3.9.10",
+        "alpinejs-pinned": "npm:alpinejs@3.17.6",
+        "fast-check": "4.11.0",
+        "playwright": "1.66.0",
+        "prettier": "3.10.3",
         "typescript": "7.0.2",
-        "vite": "8.3.4"
+        "vite": "8.4.3"
     },
     "optionalDependencies": {
-        "@swc/core": "^1.16.18",
-        "parse5": "^8.0.1"
+        "@swc/core": "^1.16.30",
+        "parse5": "^8.1.1"
     },
     "allowScripts": {
-        "@swc/core@1.16.18": true,
+        "@swc/core@1.16.30": true,
         "fsevents@2.3.3": true
     }
 }

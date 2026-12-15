@@ -10,12 +10,12 @@ test.beforeAll(async ({ loaderServer }) => {
     ({ baseUrl, counts } = loaderServer);
 });
 
-const openRealFeatureLab = async (page, { hash = '' } = {}) => {
-    // Open real feature lab
+// Keep network fixtures and error capture private to each parallel page
+const installFeatureLabFixtures = async (page, { externalRequests, countConfetti = true } = {}) => {
     const errors = [],
         alpineSource = await readFile(resolveAlpineFile(projectRoot), 'utf8'),
-        fontAwesomeUrl = 'https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css',
-        confettiUrl = 'https://cdn.jsdelivr.net/npm/canvas-confetti@1.6.0/dist/confetti.browser.min.js';
+        fontAwesomeUrl = 'https://cdnjs.cloudflare.com/ajax/libs/font-awesome/7.3.1/css/all.min.css',
+        confettiUrl = 'https://cdn.jsdelivr.net/npm/canvas-confetti@1.9.4/dist/confetti.browser.min.js';
     page.on(
         'pageerror',
         // Handle the pageerror event
@@ -33,6 +33,7 @@ const openRealFeatureLab = async (page, { hash = '' } = {}) => {
         });
     });
     await page.route(fontAwesomeUrl, (route) => {
+        externalRequests?.push('fontawesome');
         // Fulfill the routed Font Awesome request from the local fixture
         return route.fulfill({
             contentType: 'text/css',
@@ -40,12 +41,21 @@ const openRealFeatureLab = async (page, { hash = '' } = {}) => {
         });
     });
     await page.route(confettiUrl, (route) => {
+        externalRequests?.push('confetti');
         // Fulfill the routed confetti request from the local fixture
         return route.fulfill({
             contentType: 'text/javascript',
-            body: 'window.confetti = function () { window.__aclConfettiCalls = (window.__aclConfettiCalls || 0) + 1; };',
+            body: countConfetti
+                ? 'window.confetti = function () { window.__aclConfettiCalls = (window.__aclConfettiCalls || 0) + 1; };'
+                : 'window.confetti = function () {};',
         });
     });
+    return errors;
+};
+
+const openRealFeatureLab = async (page, { hash = '' } = {}) => {
+    // Open real feature lab
+    const errors = await installFeatureLabFixtures(page);
     await page.goto(`${baseUrl}${featureLabPath}${hash}`, { waitUntil: 'domcontentloaded' });
     await page.waitForFunction(() => {
         // Check whether the expected browser state is ready
@@ -94,48 +104,13 @@ test.describe('feature lab pages', () => {
 
     test('feature lab loads main showcases without console errors', async ({ page }) => {
         // Exercise the test scenario
-        const errors = [],
-            alpineSource = await readFile(resolveAlpineFile(projectRoot), 'utf8'),
-            fontAwesomeUrl = 'https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css',
-            confettiUrl = 'https://cdn.jsdelivr.net/npm/canvas-confetti@1.6.0/dist/confetti.browser.min.js',
-            externalRequests = [],
-            packageRequests = [];
-        page.on('console', (msg) => {
-            // Handle the console event
-            if (msg.type() === 'error') errors.push(msg.text());
-        });
-        page.on(
-            'pageerror',
-            // Handle the pageerror event
-            (error) => errors.push(error.message),
-        );
+        const externalRequests = [],
+            packageRequests = [],
+            errors = await installFeatureLabFixtures(page, { externalRequests });
         page.on('request', (request) => {
             // Record the local package family selected by the checked-in import map
             const pathname = new URL(request.url()).pathname;
             if (pathname.startsWith('/__acl_hmr/modules/')) packageRequests.push(pathname);
-        });
-        await page.route(alpineRuntime.cdnUrl, (route) => {
-            // Fulfill the routed Alpine request from the local fixture
-            return route.fulfill({
-                contentType: 'text/javascript',
-                body: alpineSource,
-            });
-        });
-        await page.route(fontAwesomeUrl, (route) => {
-            // Handle the routed request
-            externalRequests.push('fontawesome');
-            return route.fulfill({
-                contentType: 'text/css',
-                body: '.fa-brands{display:inline-block}.fa-github::before{content:"GH"}.fa-facebook::before{content:"FB"}.fa-youtube::before{content:"YT"}',
-            });
-        });
-        await page.route(confettiUrl, (route) => {
-            // Handle the routed request
-            externalRequests.push('confetti');
-            return route.fulfill({
-                contentType: 'text/javascript',
-                body: 'window.confetti = function () { window.__aclConfettiCalls = (window.__aclConfettiCalls || 0) + 1; };',
-            });
         });
 
         await page.goto(`${baseUrl}${featureLabPath}`, { waitUntil: 'domcontentloaded' });
@@ -312,20 +287,20 @@ test.describe('feature lab pages', () => {
                     fontawesomeHead: Array.from(document.head.querySelectorAll('link')).some(
                         // Check the current item
                         (link) =>
-                            link.href === 'https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css',
+                            link.href === 'https://cdnjs.cloudflare.com/ajax/libs/font-awesome/7.3.1/css/all.min.css',
                     ),
                     fontawesomeShadow: Boolean(
                         document
                             .querySelector('external-icon')
                             ?.shadowRoot?.querySelector(
-                                'link[href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css"]',
+                                'link[href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/7.3.1/css/all.min.css"]',
                             ),
                     ),
                     confettiScript: Array.from(document.scripts).some(
                         // Check the current item
                         (script) =>
                             script.src ===
-                            'https://cdn.jsdelivr.net/npm/canvas-confetti@1.6.0/dist/confetti.browser.min.js',
+                            'https://cdn.jsdelivr.net/npm/canvas-confetti@1.9.4/dist/confetti.browser.min.js',
                     ),
                     confettiReady: typeof window.confetti === 'function',
                     confettiText: document.querySelector('confetti-btn')?.shadowRoot?.textContent || '',
@@ -559,40 +534,7 @@ test.describe('feature lab pages', () => {
 
     test('complete feature lab runs with real Alpine and interactive bindings', async ({ page }) => {
         // Exercise the test scenario
-        const errors = [],
-            alpineSource = await readFile(resolveAlpineFile(projectRoot), 'utf8'),
-            fontAwesomeUrl = 'https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css',
-            confettiUrl = 'https://cdn.jsdelivr.net/npm/canvas-confetti@1.6.0/dist/confetti.browser.min.js';
-        page.on(
-            'pageerror',
-            // Handle the pageerror event
-            (error) => errors.push(error.message),
-        );
-        page.on('console', (message) => {
-            // Handle the console event
-            if (message.type() === 'error') errors.push(message.text());
-        });
-        await page.route(alpineRuntime.cdnUrl, (route) => {
-            // Fulfill the routed Alpine request from the local fixture
-            return route.fulfill({
-                contentType: 'text/javascript',
-                body: alpineSource,
-            });
-        });
-        await page.route(fontAwesomeUrl, (route) => {
-            // Fulfill the routed Font Awesome request from the local fixture
-            return route.fulfill({
-                contentType: 'text/css',
-                body: '.fa-brands{display:inline-block}.fa-github::before{content:"GH"}.fa-facebook::before{content:"FB"}.fa-youtube::before{content:"YT"}',
-            });
-        });
-        await page.route(confettiUrl, (route) => {
-            // Fulfill the routed confetti request from the local fixture
-            return route.fulfill({
-                contentType: 'text/javascript',
-                body: 'window.confetti = function () {};',
-            });
-        });
+        const errors = await installFeatureLabFixtures(page, { countConfetti: false });
 
         await page.goto(`${baseUrl}${featureLabPath}`, { waitUntil: 'domcontentloaded' });
         await page.waitForFunction(
@@ -935,7 +877,7 @@ test.describe('feature lab pages', () => {
             const persistent = page.locator(`persistent-note[persist="${mode}"]`),
                 note = `Section sixteen ${label}`;
             await persistent.getByRole('textbox', { name: 'Persistent note' }).fill(note);
-            await persistent.getByRole('button', { name: `Flush ${label}` }).click();
+            await persistent.getByRole('button', { name: `Flush now to ${label}` }).click();
             await expect(persistent.getByRole('status')).toContainText(`Flushed ${label}`);
             await expect
                 .poll(
@@ -947,7 +889,7 @@ test.describe('feature lab pages', () => {
                         ),
                 )
                 .toBe(note);
-            await persistent.getByRole('button', { name: `Clear ${label}` }).click();
+            await persistent.getByRole('button', { name: `Clear stored record from ${label}` }).click();
             await expect(persistent.getByRole('status')).toContainText(`Cleared ${label} record`);
             await expect
                 .poll(
@@ -1322,7 +1264,7 @@ test.describe('feature lab pages', () => {
             const adapter = page.locator(selector),
                 note = `Section thirty-one ${label}`;
             await adapter.getByRole('textbox', { name: 'Persistent note' }).fill(note);
-            await adapter.getByRole('button', { name: `Flush ${label}` }).click();
+            await adapter.getByRole('button', { name: `Flush now to ${label}` }).click();
             await expect(adapter.getByRole('status')).toContainText(`Flushed ${label}`);
             await expect
                 .poll(
@@ -1344,7 +1286,7 @@ test.describe('feature lab pages', () => {
                 version: 2,
                 data: expect.objectContaining({ note }),
             });
-            await adapter.getByRole('button', { name: `Clear ${label}` }).click();
+            await adapter.getByRole('button', { name: `Clear stored record from ${label}` }).click();
             await expect(adapter.getByRole('status')).toContainText(`Cleared ${label} record`);
             await expect
                 .poll(

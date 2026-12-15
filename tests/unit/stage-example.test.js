@@ -8,7 +8,6 @@ import { alpineRuntime } from '../../scripts/alpine-runtime.mjs';
 import {
     createStagedPackageImports,
     normalizeExampleNames,
-    stageExample,
     stageExamples,
     updateStagedBaseHref,
     updateStagedImportMap,
@@ -304,24 +303,14 @@ test('each supported example produces a direct-import-map static artifact', asyn
     // Verify each artifact through physical output files
     for (const name of staticExamples) {
         const outputRoot = resolve(temporaryRoot, name),
-            result =
-                name === 'a11y'
-                    ? await stageExamples(
-                          {
-                              names: [name, name],
-                              root: repositoryRoot,
-                              outputRoot,
-                          },
-                          dependencies,
-                      )
-                    : await stageExample(
-                          {
-                              name,
-                              root: repositoryRoot,
-                              outputRoot,
-                          },
-                          dependencies,
-                      );
+            result = await stageExamples(
+                {
+                    names: name === 'a11y' ? [name, name] : [name],
+                    root: repositoryRoot,
+                    outputRoot,
+                },
+                dependencies,
+            );
         assert.deepEqual(result.examples, [name]);
         assert.equal(result.mode, 'redirect');
         const entry = await readFile(resolve(outputRoot, 'examples', name, 'index.html'), 'utf8'),
@@ -549,9 +538,9 @@ test('staging is reproducible and preserves existing output after a failure', as
     );
     assert.equal(await readFile(resolve(protectedOutput, 'marker.txt'), 'utf8'), 'keep');
     await assert.rejects(
-        stageExample(
+        stageExamples(
             {
-                name: 'playground',
+                names: ['playground'],
                 root: brokenRoot,
                 outputRoot: protectedOutput,
             },

@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
 import { execFile } from 'node:child_process';
 import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { Server } from 'node:net';
@@ -206,6 +207,21 @@ test('starter generator copies maintained templates with dry-run and overwrite p
             dryRun: true,
         });
         assert.equal(dryRun.dryRun, true);
+        // Every copied content-addressed route must be selected by the starter index
+        const routes = join(projectRoot, 'starters/vite/public/acl-routes'),
+            index = JSON.parse(await readFile(join(routes, 'acl-routes.json'), 'utf8')),
+            expected = [];
+        // Validate the bytes that the virtual routes module will serve
+        for (const { manifest, revision } of Object.values(index.routes)) {
+            const bytes = await readFile(join(routes, manifest));
+            assert.equal(revision, 'sha256-' + createHash('sha256').update(bytes).digest('base64url'));
+            expected.push(join(target, 'public/acl-routes', manifest).replaceAll('\\', '/'));
+        }
+        assert.deepEqual(
+            // Reject leftover shards from earlier starter generations
+            dryRun.files.filter((file) => file.includes('/acl-routes/acl-route-')).sort(),
+            expected.sort(),
+        );
         assert.ok(
             dryRun.files.some(
                 // Locate the expected Vite package descriptor

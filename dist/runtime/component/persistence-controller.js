@@ -5,11 +5,10 @@
 const currentModuleUrl = new URL(import.meta.url), moduleSuffix = currentModuleUrl.pathname.endsWith('.min.js') ? '.min.js' : '.js', resolveLocalModule = (specifier)=>{
     const resolved = new URL(specifier.replace(/\.js$/, moduleSuffix), currentModuleUrl);
     return resolved.href;
-}, importLocalModule = (specifier)=>import(/* @vite-ignore */ resolveLocalModule(specifier)), [{ hasOwn }, { toACLLoadError }, { cloneRuntimeValue }, { readNumberAttribute }, { createIndexedDBPersistenceAdapter, createPersistenceEnvelope, decodePersistedValue, snapshotPersistentProps }] = await Promise.all([
+}, importLocalModule = (specifier)=>import(/* @vite-ignore */ resolveLocalModule(specifier)), [{ hasOwn, readNumberAttribute }, { toACLLoadError }, { cloneRuntimeValue }, { createIndexedDBPersistenceAdapter, createPersistenceEnvelope, decodePersistedValue, snapshotPersistentProps }] = await Promise.all([
     importLocalModule('../config.js'),
     importLocalModule('../errors.js'),
     importLocalModule('../values.js'),
-    importLocalModule('../data-options.js'),
     importLocalModule('../persistence.js')
 ]);
 // Initialize storage, reactive saves, and teardown only for components that opt into persistence
@@ -17,9 +16,7 @@ export const initializeComponentPersistence = async (component, { AlpineComponen
     const mode = component.getAttribute('persist') || settings.persist;
     if (!mode) return;
     // Normalize identity and route all adapter failures through the component error boundary
-    const key = component.getAttribute('persist-key') || settings.persistKey || `acl:${component.localName}:${component.id || 'default'}`, debounceMs = Math.max(0, parseInt(component.getAttribute('persist-debounce') || settings.persistDebounce || '250', 10) || 0), version = Math.max(1, readNumberAttribute(component, 'persist-version', Number(settings.persistVersion) || 1, {
-        min: 1
-    })), reportPersistenceError = (error, operation)=>{
+    const key = component.getAttribute('persist-key') || settings.persistKey || `acl:${component.localName}:${component.id || 'default'}`, debounceMs = readNumberAttribute(component, 'persist-debounce', settings.persistDebounce ?? 250, AlpineComponentLoader), version = Number(component.getAttribute('persist-version') ?? settings.persistVersion ?? 1), reportPersistenceError = (error, operation)=>{
         const wrapped = toACLLoadError(error, {
             code: 'ACL_PERSISTENCE_FAILED',
             phase: 'persistence'
@@ -37,6 +34,10 @@ export const initializeComponentPersistence = async (component, { AlpineComponen
         });
         return wrapped;
     };
+    if (!Number.isInteger(version) || version < 1) {
+        reportPersistenceError(new TypeError('persist-version must be a positive integer.'), 'initialize');
+        return;
+    }
     let adapter = settings.persistAdapter;
     if (!adapter) {
         // Guard the init persistence operation against runtime failures
@@ -66,7 +67,7 @@ export const initializeComponentPersistence = async (component, { AlpineComponen
         return;
     }
     // Debounce timer for persistence
-    let _timer = null, pendingValue, pendingHasValue = false, pendingDeferred = null, writeChain = Promise.resolve(), disposed = false, disposePromise = null, persistRunner = null, onPageHide = null;
+    let _timer = null, pendingValue, pendingHasValue = false, pendingDeferred = null, readError = null, writeChain = Promise.resolve(), disposed = false, disposePromise = null, persistRunner = null, onPageHide = null;
     // Create the single promise shared by every save in one debounce window
     const createDeferred = ()=>{
         let resolve, reject;
@@ -88,18 +89,18 @@ export const initializeComponentPersistence = async (component, { AlpineComponen
     const readData = async ()=>{
         // Guard the init persistence operation against runtime failures
         try {
-            const raw = await adapter.getItem(key);
-            if (raw == null) return null;
-            const decoded = await decodePersistedValue(raw, {
+            const raw = await adapter.getItem(key), decoded = await decodePersistedValue(raw, {
                 version,
                 key,
                 component,
                 migrate: settings.persistMigrate
             });
             if (decoded.shouldWrite) await adapter.setItem(key, JSON.stringify(decoded.envelope));
+            readError = null;
             return decoded.data;
         } catch (error) {
-            reportPersistenceError(error, 'read');
+            // Protect the original bytes until a successful read or an explicit clear
+            readError = reportPersistenceError(error, 'read');
             return null;
         }
     };
@@ -114,7 +115,8 @@ export const initializeComponentPersistence = async (component, { AlpineComponen
         const data = cloneRuntimeValue(hasValue ? value : getSnapshot()), operation = writeChain.catch(()=>{
         // Drain a failed predecessor before writing the latest value
         }).then(()=>{
-            // Handle the resolved operation
+            // A queued save may have been overtaken by a failed read
+            if (readError) throw readError;
             return adapter.setItem(key, JSON.stringify(createPersistenceEnvelope(version, data)));
         });
         writeChain = operation;
@@ -123,7 +125,7 @@ export const initializeComponentPersistence = async (component, { AlpineComponen
             await operation;
             deferred?.resolve();
         } catch (error) {
-            const wrapped = reportPersistenceError(error, 'write');
+            const wrapped = error === readError ? error : reportPersistenceError(error, 'write');
             deferred?.reject(wrapped);
             throw wrapped;
         }
@@ -134,6 +136,7 @@ export const initializeComponentPersistence = async (component, { AlpineComponen
         // Queue the latest explicit value or a flush-time snapshot for serialized writing
         $save (value) {
             if (disposed) return Promise.resolve();
+            if (readError) return Promise.reject(readError);
             const hasValue = arguments.length > 0;
             pendingValue = value;
             pendingHasValue = hasValue;
@@ -162,9 +165,10 @@ export const initializeComponentPersistence = async (component, { AlpineComponen
             // Serialize removal after prior writes while allowing a failed predecessor to drain
             const operation = writeChain.catch(()=>{
             // Drain a failed predecessor before clearing storage
-            }).then(()=>{
-                // Handle the resolved operation
-                return adapter.removeItem(key);
+            }).then(async ()=>{
+                // Resume persistence only after the old record is gone
+                await adapter.removeItem(key);
+                readError = null;
             });
             writeChain = operation;
             // Guard the init persistence operation against runtime failures
@@ -176,8 +180,10 @@ export const initializeComponentPersistence = async (component, { AlpineComponen
         },
         // Read the full stored value or one named field with a fallback
         $get: async (storedKey = null, fallback = null)=>{
-            // Run the $get operation
-            const stored = await readData();
+            // Serialize migration and rejection with pending writes
+            const reading = writeChain.then(readData, readData);
+            writeChain = reading;
+            const stored = await reading;
             if (storedKey) return stored && hasOwn(stored, storedKey) ? stored[storedKey] : fallback;
             return stored ?? fallback;
         },
@@ -185,7 +191,7 @@ export const initializeComponentPersistence = async (component, { AlpineComponen
         $flush: async ()=>{
             // Run the $flush operation
             if (_timer) return await saveNow(pendingValue, pendingHasValue);
-            return await writeChain;
+            await writeChain;
         }
     };
     // Restore state on load
@@ -198,6 +204,7 @@ export const initializeComponentPersistence = async (component, { AlpineComponen
     persistRunner = window.Alpine.effect(()=>{
         // Track persistent props now while deferring snapshots to avoid same-tick stale writes
         getSnapshot();
+        if (readError) return;
         void component.$props.$persistence.$save().catch(()=>{
         // Keep reactive persistence failures inside the runtime boundary
         });

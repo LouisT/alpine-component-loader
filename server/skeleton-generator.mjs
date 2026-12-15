@@ -114,13 +114,12 @@ const renderHostGeometry = (variant) => {
     // Render host geometry
     const capturedDisplay = cssDisplay(variant.display),
         display = capturedDisplay === 'inline' ? 'inline-block' : capturedDisplay,
-        legacyFixed = !variant.inlineSizing && (capturedDisplay.startsWith('inline') || variant.constrainInlineSize),
         inlineSize =
             variant.inlineSizing === 'fill'
                 ? 'inline-size:100%;'
                 : variant.inlineSizing === 'layout'
                   ? 'inline-size:auto;'
-                  : variant.inlineSizing === 'fixed' || legacyFixed
+                  : variant.inlineSizing === 'fixed'
                     ? `inline-size:${formatNumber(variant.width)}px;`
                     : '',
         layout = variant.layout || {},
@@ -608,7 +607,6 @@ const captureReadyComponents = async (page, { include, exclude, maxBlocks }) =>
                     width: rounded(hostRect.width),
                     height: rounded(hostRect.height),
                     inlineSizing: fillsParent ? 'fill' : parentManagesInlineSize ? 'layout' : 'fixed',
-                    constrainInlineSize: !fillsParent && !parentManagesInlineSize,
                     layout: {
                         marginBlockStart: numericStyle('marginTop'),
                         marginInlineEnd: numericStyle('marginRight'),
@@ -976,7 +974,7 @@ const resolveRouteUrls = (baseUrl, routes) => {
 export const generateSkeletons = async (options, dependencies = {}) => {
     const report = createProgressReporter(dependencies.onProgress);
     report('Loading the Playwright browser driver...');
-    const browserType = await loadBrowserType(dependencies.browserType || dependencies.chromium),
+    const browserType = await loadBrowserType(dependencies.browserType),
         browserName = browserType.name?.() || 'chromium',
         browserLabel = browserName.charAt(0).toUpperCase() + browserName.slice(1),
         captures = new Map(),

@@ -5,7 +5,7 @@
 const moduleSuffix = new URL(import.meta.url).pathname.endsWith('.min.js') ? '.min.js' : '.js',
     importLocalModule = (specifier) => import(/* @vite-ignore */ specifier.replace(/\.js$/, moduleSuffix)),
     [
-        { VALID_RESPONSE_TYPES, readBooleanAttribute, readNumberAttribute },
+        { readEnumAttribute, readBooleanAttribute, readNumberAttribute },
         { ACLLoadError, delayWithSignal, getRetryAfterMs, raceWithSignal, toACLLoadError },
         { cloneRuntimeValue, mergeFetchOptions, parseJson, toSearchParamsDeep, toUrlValue },
     ] = await Promise.all([
@@ -15,20 +15,19 @@ const moduleSuffix = new URL(import.meta.url).pathname.endsWith('.min.js') ? '.m
     ]);
 
 // Private custom-element controller with definition context supplied by the facade
-export const withComponentData = (Base, { AlpineComponentLoader, settings, tagName, contentSource }) => {
-    const { dataFetchCache, pruneDataFetchCache, getDataCacheKey, normalizeRequestForCache, parseBodyValue } =
-        AlpineComponentLoader._dataRuntime;
+export const withComponentData = (Base, { AlpineComponentLoader, settings, tagName }) => {
+    const { dataFetchCache, pruneDataFetchCache, getDataCacheKey, parseBodyValue } = AlpineComponentLoader._dataRuntime;
     return class extends Base {
         _startPolling() {
             this._stopPolling();
-            const interval = parseInt(this.getAttribute('data-fetch-poll') || settings.data.poll);
-            if (isNaN(interval) || interval <= 0) {
+            const interval = readNumberAttribute(this, 'data-fetch-poll', settings.data.poll, AlpineComponentLoader);
+            if (!(interval > 0)) {
                 this._detachPollingSignals();
                 return;
             }
             if (!this.isConnected) return;
             if (!this._attachPollingSignals()) return;
-            if (AlpineComponentLoader._environment?.isPollingPaused(this)) return;
+            if (this._isPollingPaused()) return;
 
             // Start the next polling interval only while every pause condition is clear
             this._pollTimer = setTimeout(async () => {
@@ -37,12 +36,7 @@ export const withComponentData = (Base, { AlpineComponentLoader, settings, tagNa
 
                 // Fetch data again
                 const src = this.getAttribute('data-src') || settings.data.src;
-                if (
-                    src &&
-                    this._state === 'ready' &&
-                    !this.$props.$loading &&
-                    !AlpineComponentLoader._environment?.isPollingPaused(this)
-                )
+                if (src && this._state === 'ready' && !this.$props.$loading && !this._isPollingPaused())
                     await this._fetchData(src, true);
 
                 // Schedule next tick
@@ -122,54 +116,47 @@ export const withComponentData = (Base, { AlpineComponentLoader, settings, tagNa
         }
 
         _getDataFetchTimeout() {
-            const raw = this.getAttribute('data-fetch-timeout') ?? settings.data.timeout,
-                timeout = Number(raw);
+            const timeout = readNumberAttribute(
+                this,
+                'data-fetch-timeout',
+                Number(settings.data.timeout),
+                AlpineComponentLoader,
+            );
             return Number.isFinite(timeout) && timeout > 0 ? timeout : 30000;
         }
 
         _getDataFetchNumber(attrName, configValue, fallback) {
             const configured = Number(configValue),
                 defaultValue = Number.isFinite(configured) && configured >= 0 ? configured : fallback;
-            return readNumberAttribute(this, attrName, defaultValue, { min: 0 });
+            return readNumberAttribute(this, attrName, defaultValue, AlpineComponentLoader);
         }
 
         _getDataFetchCacheTtl() {
-            return readNumberAttribute(this, 'data-fetch-cache-ttl', Number(settings.data.cacheTtl), { min: 0 });
-        }
-
-        _getDataFetchCacheMax() {
-            return readNumberAttribute(this, 'data-fetch-cache-max', Number(settings.data.cacheMax), { min: 0 });
+            return readNumberAttribute(
+                this,
+                'data-fetch-cache-ttl',
+                Number(settings.data.cacheTtl),
+                AlpineComponentLoader,
+            );
         }
 
         _getDataResponseType() {
-            const responseType = this.getAttribute('data-response-type') || settings.data.responseType || 'json';
-            return VALID_RESPONSE_TYPES.has(responseType) ? responseType : 'json';
-        }
-
-        _getPollingPauseSetting(attributeName, groupName) {
-            return readBooleanAttribute(this, attributeName, settings.data[groupName]);
-        }
-
-        _getDataTarget() {
-            return this.getAttribute('data-target') || settings.data.target || '$data';
+            return readEnumAttribute(
+                this,
+                'data-response-type',
+                settings.data.responseType ?? 'json',
+                AlpineComponentLoader,
+            );
         }
 
         _getDataCacheStrategy(skipCache = false) {
             if (skipCache) return 'no-store';
-            const strategy = this.getAttribute('data-cache-strategy') || settings.data.cacheStrategy || 'cache-first';
-            return ['cache-first', 'network-first', 'stale-while-revalidate', 'no-store'].includes(strategy)
-                ? strategy
-                : 'cache-first';
-        }
-
-        _setFetchedData(target, data) {
-            if (!target || target === '$data') this.$props.$data = data;
-            else this.$props[target] = data;
-        }
-
-        _clearFetchedData(target) {
-            if (!target || target === '$data') this.$props.$data = null;
-            else this.$props[target] = null;
+            return readEnumAttribute(
+                this,
+                'data-cache-strategy',
+                settings.data.cacheStrategy ?? 'cache-first',
+                AlpineComponentLoader,
+            );
         }
 
         async _buildDataFetchOptions() {
@@ -329,7 +316,6 @@ export const withComponentData = (Base, { AlpineComponentLoader, settings, tagNa
                     finalUrl,
                     target,
                     strategy,
-                    request: normalizeRequestForCache(fetchOptions),
                     expiresAt: shouldRetain ? Date.now() + ttl : Date.now(),
                     lastAccess: Date.now(),
                     subscribers: 0,
@@ -403,11 +389,6 @@ export const withComponentData = (Base, { AlpineComponentLoader, settings, tagNa
                     if (dataFetchCache.get(cacheKey) === cacheEntry) dataFetchCache.delete(cacheKey);
                 }
             }
-        }
-
-        async _clearTemplateCache() {
-            if (!settings.cacheTemplates || !('caches' in window)) return false;
-            return await AlpineComponentLoader.clearTemplate(contentSource, settings._templateCacheKey);
         }
 
         async _clearDataCache() {
@@ -579,32 +560,6 @@ export const withComponentData = (Base, { AlpineComponentLoader, settings, tagNa
                 if (this._fetchGeneration === generation && this._fetchAbortController === controller) {
                     this.$props.$loading = false;
                     this._fetchAbortController = null;
-                }
-            }
-        }
-
-        async _triggerHook(hookName, detail = {}) {
-            if (settings.hooks && typeof settings.hooks[hookName] === 'function') {
-                const cleanupEpoch = this._cleanupEpoch;
-                // Guard the trigger hook operation against runtime failures
-                try {
-                    const cleanup = await settings.hooks[hookName].call(this, {
-                        el: this,
-                        root: this._root,
-                        props: this.$props,
-                        ...detail,
-                    });
-                    if (typeof cleanup === 'function') {
-                        if (cleanupEpoch === this._cleanupEpoch && this._state !== 'destroyed')
-                            this._addCleanup(cleanup);
-                        else cleanup();
-                    }
-                    return cleanup;
-                } catch (error) {
-                    throw toACLLoadError(error, {
-                        code: 'ACL_HOOK_FAILED',
-                        phase: 'hook',
-                    });
                 }
             }
         }

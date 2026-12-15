@@ -266,6 +266,56 @@ test('pending environmental activation preserves current owners and ignores disc
     // Inspect the controlled fixture and its completion
 });
 
+test('isolated polling owners share visibility state and release their listeners independently', async ({
+    page,
+    loaderServer,
+}) => {
+    // Force a hidden document before either owner activates the environment module
+    await preparePage(page);
+    await page.evaluate(async (baseUrl) => {
+        // Install unrelated owners with the same pause policy
+        Object.defineProperty(document, 'hidden', {
+            configurable: true,
+            value: true,
+        });
+        const { createLoader } = await import(baseUrl + '/dist/index.min.js');
+        window.pollOwners = [];
+        // Activate the second owner after the first one has installed its signals
+        for (const tag of ['hidden-first', 'hidden-second']) {
+            const loader = createLoader();
+            await loader.define(tag, {
+                template: '<p>poll</p>',
+                data: { poll: 60000 },
+            });
+            await loader.start();
+            const host = document.createElement(tag);
+            document.body.append(host);
+            window.pollOwners.push({
+                loader,
+                host,
+            });
+            // Wait for actual subscriptions so an uninitialized host cannot pass the assertion
+            while (!host._pollSignalCleanups?.length) await new Promise(requestAnimationFrame);
+        }
+    }, loaderServer.baseUrl);
+    // Both subscriptions should be active without scheduling a poll
+    expect(await page.evaluate(() => window.pollOwners.map(({ host }) => Boolean(host._pollTimer)))).toEqual([
+        false,
+        false,
+    ]);
+    const resumed = await page.evaluate(async () => {
+        // Releasing the first subscriber must preserve the second one's visibility listener
+        const [first, second] = window.pollOwners;
+        await first.loader.dispose({ clearPersistentCaches: false });
+        delete document.hidden;
+        document.dispatchEvent(new Event('visibilitychange'));
+        const result = [Boolean(first.host._pollTimer), Boolean(second.host._pollTimer)];
+        await second.loader.dispose({ clearPersistentCaches: false });
+        return result;
+    });
+    expect(resumed).toEqual([false, true]);
+});
+
 // Exercise retry independently for deferred rendering and already-ready polling
 for (const polling of [false, true]) {
     test(`environmental import failures remain retryable ${polling ? 'polling' : 'lazy'}`, async ({

@@ -1,4 +1,4 @@
-import { selectRuntimeModules, resolveRuntimeModuleRecords } from './module-preloads.mjs';
+import { selectRuntimeModuleRecords } from './module-preloads.mjs';
 import { createHash } from 'node:crypto';
 import { readFile, readdir, stat } from 'node:fs/promises';
 import { dirname, extname, relative, resolve, sep } from 'node:path';
@@ -391,7 +391,7 @@ export const generateOfflineBundle = async ({
     }
 
     if (runtime) {
-        const paths = await selectRuntimeModules({
+        const records = await selectRuntimeModuleRecords({
             manifest: rawManifest,
             groups,
             features: [...contentFeatures, ...(runtime.features || [])],
@@ -399,7 +399,7 @@ export const generateOfflineBundle = async ({
             all: true,
         });
         // Process queued work in a bounded deterministic order
-        for (const { path, url } of await resolveRuntimeModuleRecords(runtime.entryUrl, paths)) {
+        for (const { path, url } of records) {
             const remote = isRemote(url),
                 deliveryPath = new URL(url, 'https://acl.invalid/').pathname.endsWith('.min.js')
                     ? path.replace(/\.js$/, '.min.js')

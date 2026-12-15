@@ -28,6 +28,11 @@ const loadCachesModule = ()=>{
     cachesModulePromise = loading;
     return loading;
 };
+// Give every canceled subscriber its own error and stack
+const createCancelError = ()=>new ACLLoadError('Component asset load was canceled.', {
+        code: 'ACL_LOAD_CANCELED',
+        phase: 'asset'
+    });
 // Apply external styles to a component shadow root after the asset capability is requested
 export const appendShadowExternalStyles = async (component, settings, signal = null)=>{
     await Promise.all(settings.externalCss.map(// Transform the current item
@@ -51,9 +56,6 @@ export const appendShadowExternalStyles = async (component, settings, signal = n
                 callback(value);
             }, createError = ()=>new ACLLoadError(`Failed to apply stylesheet: ${descriptor.url}`, {
                     code: 'ACL_ASSET_LOAD_FAILED',
-                    phase: 'asset'
-                }), createCancelError = ()=>new ACLLoadError('Component asset load was canceled.', {
-                    code: 'ACL_LOAD_CANCELED',
                     phase: 'asset'
                 }), onLoad = ()=>finish(resolve), onError = ()=>finish(reject, createError()), onAbort = ()=>finish(reject, createCancelError());
             if (signal?.aborted) {
@@ -82,11 +84,7 @@ export const appendShadowExternalStyles = async (component, settings, signal = n
 export const loadExternalDependencies = async (settings, signal = null, owner)=>{
     const module = await loadCachesModule(), { scriptLoadCache, styleLoadPromiseCache } = owner._context.caches ||= module.createRuntimeCaches();
     // Race shared global work against only this component's local load signal
-    const awaitForComponent = (promise)=>raceWithSignal(promise, signal, // Settle the abortable promise
-        ()=>new ACLLoadError('Component asset load was canceled.', {
-                code: 'ACL_LOAD_CANCELED',
-                phase: 'asset'
-            }));
+    const awaitForComponent = (promise)=>raceWithSignal(promise, signal, createCancelError);
     // Inject CSS into document head and await readiness so components do not flash unstyled
     await Promise.all(settings.externalCss.map(async (descriptor)=>{
         // Transform the current item

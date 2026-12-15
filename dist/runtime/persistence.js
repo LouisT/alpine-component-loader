@@ -166,9 +166,14 @@ export const createIndexedDBPersistenceAdapter = ({ databaseName = DEFAULT_INDEX
         }
     };
 };
-// Wrap persisted component data in a normalized versioned envelope
+// Both storage boundaries enforce the same integer version contract
+const validateVersion = (version)=>{
+    if (!Number.isInteger(version) || version < 1) throw new TypeError('[ACL] Persisted record versions must be positive integers.');
+    return version;
+};
+// Never write a version that a subsequent restore would reject
 export const createPersistenceEnvelope = (version, data)=>({
-        version: Math.max(1, Number(version) || 1),
+        version: validateVersion(version),
         data
     });
 // Deep-snapshot public serializable props while excluding runtime helpers and functions
@@ -182,21 +187,25 @@ export const decodePersistedValue = async (raw, { version = 1, key = '', compone
         shouldWrite: false,
         envelope: null
     };
-    const targetVersion = Math.max(1, Number(version) || 1), parsed = typeof raw === 'string' ? JSON.parse(raw) : raw;
+    const targetVersion = validateVersion(version), parsed = typeof raw === 'string' ? JSON.parse(raw) : raw;
     if (!parsed || typeof parsed !== 'object' || !hasOwn(parsed, 'version') || !hasOwn(parsed, 'data')) throw new TypeError('[ACL] Persisted records must use a { version, data } envelope.');
-    const fromVersion = Number(parsed.version);
-    if (!Number.isInteger(fromVersion) || fromVersion < 1) throw new TypeError('[ACL] Persisted record versions must be positive integers.');
+    const fromVersion = validateVersion(parsed.version);
+    if (fromVersion > targetVersion) throw new TypeError('[ACL] Cannot restore a newer persisted record.');
+    const shouldWrite = fromVersion < targetVersion;
     let data = parsed.data;
-    if (fromVersion !== targetVersion && typeof migrate === 'function') data = await migrate(data, {
-        fromVersion,
-        toVersion: targetVersion,
-        key,
-        component
-    });
+    if (shouldWrite) {
+        if (typeof migrate !== 'function') throw new TypeError('[ACL] Older persisted records require persistMigrate.');
+        data = await migrate(data, {
+            fromVersion,
+            toVersion: targetVersion,
+            key,
+            component
+        });
+    }
     return {
         data,
         fromVersion,
-        shouldWrite: fromVersion !== targetVersion,
+        shouldWrite,
         envelope: createPersistenceEnvelope(targetVersion, data)
     };
 };

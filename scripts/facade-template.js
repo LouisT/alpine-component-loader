@@ -25,11 +25,9 @@ const ACL_FACADE_VERSION = typeof __ACL_BUILD_VERSION__ === 'undefined' ? 'devel
 
 // Construct the synchronous facade for one ownership context
 const createFacade = (context) => {
-    const pendingDefinitions = new Set(),
-        pendingDefinitionsByTag = new Map(),
+    const pendingDefinitionsByTag = new Map(),
         pendingDefinitionFailuresByTag = new Map(),
         pendingConfiguration = [],
-        pendingBuiltIns = new Map(),
         facadeManifestDependencies = new Map(),
         facadeManifestGroups = new Map(),
         facadeDetachedDataEntries = new Set(),
@@ -42,66 +40,24 @@ const createFacade = (context) => {
 
     let implementationPromise = null,
         implementationClass = null,
-        discoveryObserver = null,
         facadeTemplateObserver = null,
         facadeStartingPromise = null,
         facadeReportOverride = null,
         facadeStarted = false,
         facadeDisposed = false;
 
-    // Check whether an object owns a configuration key
-    const hasOwn = (value, key) => Object.prototype.hasOwnProperty.call(value || {}, key),
-        defaultConfig = {
-            ...createDefaults(),
-            _templateCacheVersion: ACL_FACADE_VERSION,
-            _templateCachePrefix: 'alpine-component-loader-default-',
-            _templateCacheKey: `alpine-component-loader-default-${ACL_FACADE_VERSION}`,
-            _templateCacheExpire: 15 * 60 * 1000,
-        };
-
-    // Merge facade configuration while preserving nested defaults
-    const mergeConfiguration = (current, options) => {
-        if (!options || typeof options !== 'object' || Array.isArray(options))
-            throw new TypeError('[ACL] config() expects an options object.');
-        const next = { ...options };
-        [
-            'data',
-            'hooks',
-            'attributes',
-            'errorCss',
-            'events',
-            'security',
-            'observability',
-            'adaptivePrefetch',
-            'hydrationScheduler',
-        ].forEach((key) => {
-            // Merge each explicitly supplied nested configuration group
-            if (hasOwn(options, key))
-                next[key] =
-                    options[key] === false
-                        ? false
-                        : {
-                              ...(current[key] || {}),
-                              ...(options[key] || {}),
-                          };
-        });
-        Object.assign(current, next);
+    const defaultConfig = {
+        ...createDefaults(),
+        _templateCacheVersion: ACL_FACADE_VERSION,
+        _templateCachePrefix: 'alpine-component-loader-default-',
+        _templateCacheKey: `alpine-component-loader-default-${ACL_FACADE_VERSION}`,
+        _templateCacheExpire: 15 * 60 * 1000,
     };
 
     // Snapshot mutable configuration groups before queueing them for runtime replay
     const snapshotConfiguration = (options) => {
         const snapshot = { ...options };
-        [
-            'data',
-            'hooks',
-            'attributes',
-            'errorCss',
-            'events',
-            'security',
-            'observability',
-            'adaptivePrefetch',
-            'hydrationScheduler',
-        ].forEach((key) => {
+        configurationGroups.forEach((key) => {
             // Clone only object-valued groups while retaining callback identities
             if (options[key] && typeof options[key] === 'object') snapshot[key] = { ...options[key] };
         });
@@ -176,7 +132,7 @@ const createFacade = (context) => {
     // Drain every definition added before or during the current startup pass
     const drainPendingDefinitions = async () => {
         // Repeat until definitions stop arriving during the current pass
-        while (pendingDefinitions.size) await Promise.allSettled([...pendingDefinitions]);
+        while (pendingDefinitionsByTag.size) await Promise.allSettled(pendingDefinitionsByTag.values());
         if (pendingDefinitionFailuresByTag.size) {
             const [error] = pendingDefinitionFailuresByTag.values();
             pendingDefinitionFailuresByTag.clear();
@@ -215,7 +171,7 @@ const createFacade = (context) => {
                     ...AlpineComponentLoader.globalConfig,
                     data: { ...(AlpineComponentLoader.globalConfig.data || {}) },
                 };
-                mergeConfiguration(staged, snapshot);
+                Object.assign(staged, configurationPatch(staged, snapshot));
                 validateOptions(staged);
                 Object.assign(AlpineComponentLoader.globalConfig, staged);
                 pendingConfiguration.push(snapshot);
@@ -304,18 +260,15 @@ const createFacade = (context) => {
                     ? Implementation.define(tagName, source, config)
                     : Implementation.define(tagName, source);
             });
-            pendingDefinitions.add(operation);
             pendingDefinitionsByTag.set(definitionKey, operation);
             void operation.then(
                 // Remove a successfully registered pending definition
                 () => {
-                    pendingDefinitions.delete(operation);
                     if (pendingDefinitionsByTag.get(definitionKey) === operation)
                         pendingDefinitionsByTag.delete(definitionKey);
                 },
                 // Preserve a failed queued definition for the next startup transaction
                 (error) => {
-                    pendingDefinitions.delete(operation);
                     if (pendingDefinitionsByTag.get(definitionKey) === operation)
                         pendingDefinitionsByTag.delete(definitionKey);
                     if (!facadeDisposed) pendingDefinitionFailuresByTag.set(definitionKey, error);
@@ -329,7 +282,7 @@ const createFacade = (context) => {
             AlpineComponentLoader._assertActive();
             const Implementation = await loadImplementation(),
                 constructors = await Implementation.registerTemplates(root);
-            await Promise.all([...pendingDefinitions]);
+            await Promise.all(pendingDefinitionsByTag.values());
             return constructors.filter(Boolean);
         }
 
@@ -381,7 +334,6 @@ const createFacade = (context) => {
         static stopObservingTemplates() {
             facadeTemplateObserver?.disconnect();
             facadeTemplateObserver = null;
-            implementationClass?.stopObservingTemplates();
         }
 
         // Stop adaptive prefetch observation when available
@@ -538,10 +490,8 @@ const createFacade = (context) => {
             context.discoveryObserver = null;
             facadeTemplateObserver?.disconnect();
             facadeTemplateObserver = null;
-            pendingDefinitions.clear();
             pendingDefinitionsByTag.clear();
             pendingDefinitionFailuresByTag.clear();
-            pendingBuiltIns.clear();
             facadeManifestDependencies.clear();
             facadeManifestGroups.clear();
             facadeDetachedDataEntries.clear();
@@ -553,8 +503,7 @@ const createFacade = (context) => {
 
         static toggleDebug = defaultToggleDebug;
     }
-    // Install generated forwarding without allocating a wrapper for each operation's implementation
-    for (const name of [
+    const forwardedMethods = [
         'registerComponent',
         'registerDynamicLoader',
         'registerErrorBoundary',
@@ -572,7 +521,9 @@ const createFacade = (context) => {
         'clearTemplate',
         'getTemplateCacheInfo',
         'pruneTemplateCache',
-    ]) {
+    ];
+    // Keep the runtime deferred until an operation needs it
+    for (const name of forwardedMethods) {
         Object.defineProperty(AlpineComponentLoader, name, {
             configurable: true,
             value: async (...args) => {
@@ -583,28 +534,7 @@ const createFacade = (context) => {
     }
     if (context.id !== 'default') {
         // Preserve synchronous disposed-loader errors on asynchronous forwarding methods
-        for (const name of [
-            'start',
-            'define',
-            'registerComponent',
-            'registerDynamicLoader',
-            'registerErrorBoundary',
-            'registerTemplates',
-            'observePrefetch',
-            'registerSkeletonManifest',
-            'registerManifest',
-            'registerManifestFrom',
-            'registerRouteManifest',
-            'prefetch',
-            'prefetchAll',
-            'prefetchGraph',
-            'loadTemplate',
-            'pruneCaches',
-            'clearTemplateCaches',
-            'clearTemplate',
-            'getTemplateCacheInfo',
-            'pruneTemplateCache',
-        ]) {
+        for (const name of ['start', 'define', 'registerTemplates', ...forwardedMethods]) {
             const operation = AlpineComponentLoader[name];
             Object.defineProperty(AlpineComponentLoader, name, {
                 value: (...args) => {

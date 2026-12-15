@@ -23,13 +23,15 @@ export const getTemplateCacheRequestKey = (source, revision = null)=>{
     // Get template cache request key
     return appendRevision(source, revision);
 };
+// Older buckets used a hyphen in the fetch timestamp
+export const templateFetchedAt = (response)=>Number(response.headers.get(HEADERS.fetchedAt) || response.headers.get('acl__fetched-at__'));
 export const describeTemplateCacheResponse = (request, response)=>{
     // Run the describe template cache response operation
     return {
         request: request.url,
         source: response.headers.get(HEADERS.source) || request.url,
         revision: response.headers.get(HEADERS.revision) || null,
-        fetchedAt: Number(response.headers.get(HEADERS.fetchedAt)) || 0,
+        fetchedAt: templateFetchedAt(response) || 0,
         lastAccess: Number(response.headers.get(HEADERS.lastAccess)) || 0,
         ttl: response.headers.has(HEADERS.ttl) ? Number(response.headers.get(HEADERS.ttl)) : null
     };
@@ -159,6 +161,15 @@ export const createTemplateCacheResponse = (text, response, { source, revision =
         headers
     });
 };
+// Update both access indexes only after each deletion succeeds
+const evictTemplateEntries = async (cache, evicted)=>{
+    await Promise.all(evicted.map(async (entry)=>{
+        await cache.delete(entry.request);
+        const index = getCacheIndex(cache);
+        index.entries.delete(entry.request);
+        index.persistedAccess.delete(entry.request);
+    }));
+};
 // Remove expired entries first and then least-recently-used entries above the bound
 export const pruneTemplateCacheEntries = async (cache, { max = 100, now = Date.now() } = {})=>{
     const entries = await listTemplateCacheEntries(cache), evicted = [], retained = [];
@@ -181,12 +192,7 @@ export const pruneTemplateCacheEntries = async (cache, { max = 100, now = Date.n
             reason: 'capacity'
         });
     }
-    await Promise.all(evicted.map(async (entry)=>{
-        await cache.delete(entry.request);
-        const index = getCacheIndex(cache);
-        index.entries.delete(entry.request);
-        index.persistedAccess.delete(entry.request);
-    }));
+    await evictTemplateEntries(cache, evicted);
     return evicted;
 };
 // Apply revision, expiry, and capacity eviction from one reconciled metadata snapshot
@@ -206,12 +212,7 @@ export const reconcileTemplateCacheEntries = async (cache, { max = 100, now = Da
             ...entry,
             reason: victims.get(entry.request)
         }));
-    await Promise.all(evicted.map(async (entry)=>{
-        await cache.delete(entry.request);
-        const index = getCacheIndex(cache);
-        index.entries.delete(entry.request);
-        index.persistedAccess.delete(entry.request);
-    }));
+    await evictTemplateEntries(cache, evicted);
     return evicted;
 };
 export const isQuotaError = (error)=>{
@@ -276,22 +277,21 @@ export const writeTemplateCacheEntry = async (cache, requestKey, response, { onQ
     }
 };
 export const TEMPLATE_CACHE_HEADERS = HEADERS;
+// Drain detached writes before releasing a persistent bucket for deletion
+export const releaseTemplateCacheBucket = async (key)=>{
+    // A failed open must still release the handle and permit explicit deletion
+    try {
+        const cache = await openTemplateCache(key);
+        await settleTemplateCacheWrites(cache);
+        invalidateTemplateCacheIndex(cache);
+    } catch  {
+    // The caller can delete a bucket even when its contents are unavailable
+    }
+    invalidateTemplateCacheHandle(key);
+};
 // Bind public cache management to explicit loader ownership
 export const createTemplateCacheManager = (AlpineComponentLoader)=>{
     const state = AlpineComponentLoader._context;
-    // Expose the already active persistent backend to cache management operations
-    const loadTemplateCacheRuntime = async ()=>({
-            invalidateTemplateCacheHandle,
-            invalidateTemplateCacheIndex,
-            openTemplateCache,
-            settleTemplateCacheWrites,
-            getTemplateCacheRequestKey,
-            listTemplateCacheEntries,
-            pruneTemplateCacheEntries,
-            reconcileTemplateCacheEntries,
-            describeTemplateCacheResponse,
-            TEMPLATE_CACHE_HEADERS
-        });
     class Manager {
         static async clearTemplateCaches(prefix = AlpineComponentLoader.globalConfig._templateCachePrefix) {
             // Remove every persistent template cache under the requested prefix
@@ -302,19 +302,9 @@ export const createTemplateCacheManager = (AlpineComponentLoader)=>{
                 });
                 return;
             }
-            const { invalidateTemplateCacheHandle, invalidateTemplateCacheIndex, openTemplateCache, settleTemplateCacheWrites } = await loadTemplateCacheRuntime(), cacheKeys = (await caches.keys()).filter(// Select matching items
-            (key)=>key.startsWith(prefix));
-            await Promise.all(cacheKeys.map(async (key)=>{
-                // Drain detached access writes before deleting one explicit bucket
-                try {
-                    const cache = await openTemplateCache(key);
-                    await settleTemplateCacheWrites(cache);
-                    invalidateTemplateCacheIndex(cache);
-                } catch  {
-                // Continue with explicit bucket deletion when a handle cannot open
-                }
-                invalidateTemplateCacheHandle(key);
-            }));
+            // Select the entire namespace, including the current version
+            const cacheKeys = (await caches.keys()).filter((key)=>key.startsWith(prefix));
+            await Promise.all(cacheKeys.map(releaseTemplateCacheBucket));
             invalidateTemplateCacheIndex();
             // Delete every template cache bucket using the requested prefix
             return await Promise.all(cacheKeys.map(// Transform the current item
@@ -324,7 +314,7 @@ export const createTemplateCacheManager = (AlpineComponentLoader)=>{
             // Evict every persistent cache entry for one template source
             state.templateGeneration++;
             if (!('caches' in window)) return false;
-            const { invalidateTemplateCacheIndex, listTemplateCacheEntries, openTemplateCache, settleTemplateCacheWrites } = await loadTemplateCacheRuntime(), cache = await openTemplateCache(cacheKey);
+            const cache = await openTemplateCache(cacheKey);
             await settleTemplateCacheWrites(cache);
             const entries = await listTemplateCacheEntries(cache), matches = entries.filter(// Select matching items
             (entry)=>entry.source === source || entry.request === source), results = await Promise.all(matches.map(// Transform the current item
@@ -339,7 +329,7 @@ export const createTemplateCacheManager = (AlpineComponentLoader)=>{
                 size: 0,
                 entries: []
             };
-            const { listTemplateCacheEntries, openTemplateCache } = await loadTemplateCacheRuntime(), cache = await openTemplateCache(settings._templateCacheKey), entries = await listTemplateCacheEntries(cache), filtered = source == null ? entries : entries.filter(// Select matching items
+            const cache = await openTemplateCache(settings._templateCacheKey), entries = await listTemplateCacheEntries(cache), filtered = source == null ? entries : entries.filter(// Select matching items
             (entry)=>entry.source === source);
             return source == null ? {
                 size: entries.length,
@@ -349,7 +339,7 @@ export const createTemplateCacheManager = (AlpineComponentLoader)=>{
         static async pruneTemplateCache({ max = AlpineComponentLoader.globalConfig.templateCacheMax } = {}) {
             // Enforce the configured persistent template cache capacity
             if (typeof window === 'undefined' || !('caches' in window)) return [];
-            const { openTemplateCache, pruneTemplateCacheEntries } = await loadTemplateCacheRuntime(), settings = AlpineComponentLoader.globalConfig, cache = await openTemplateCache(settings._templateCacheKey), evicted = await pruneTemplateCacheEntries(cache, {
+            const settings = AlpineComponentLoader.globalConfig, cache = await openTemplateCache(settings._templateCacheKey), evicted = await pruneTemplateCacheEntries(cache, {
                 max
             });
             evicted.forEach(// Process the current item

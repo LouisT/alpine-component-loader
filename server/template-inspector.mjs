@@ -95,5 +95,3 @@ export const inspectComponentTemplate = (source, { knownTags = [] } = {}) => {
         },
     };
 };
-
-export default inspectComponentTemplate;

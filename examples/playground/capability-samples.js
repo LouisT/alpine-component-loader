@@ -35,7 +35,7 @@ export default {
             ...base,
             page: '<main><h1>Two isolated loader owners</h1><first-sample></first-sample><second-sample></second-sample></main>',
             javascript:
-                "const first = createLoader({ config: { autoStart: false } });\nconst second = createLoader({ config: { autoStart: false } });\nawait first.define('first-sample', '#sample-template');\nawait second.define('second-sample', '#sample-template');\nawait Promise.all([first.start(), second.start()]);\nplaygroundHot.dispose(() => first.dispose({ clearPersistentCaches: false }));\nplaygroundHot.dispose(() => second.dispose({ clearPersistentCaches: false }));\nconsole.info('Separate configurations:', first.globalConfig !== second.globalConfig);",
+                "const first = createLoader();\nconst second = createLoader();\nawait first.define('first-sample', '#sample-template');\nawait second.define('second-sample', '#sample-template');\nawait Promise.all([first.start(), second.start()]);\nplaygroundHot.dispose(() => first.dispose({ clearPersistentCaches: false }));\nplaygroundHot.dispose(() => second.dispose({ clearPersistentCaches: false }));\nconsole.info('Separate configurations:', first.globalConfig !== second.globalConfig);",
         },
     },
 };

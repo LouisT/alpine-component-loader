@@ -50,5 +50,3 @@ export const createStarterProject = async ({ directory, template = 'vanilla', fo
         files: writes.map((write) => write.path.split(sep).join('/')),
     };
 };
-
-export default { createStarterProject };

@@ -32,7 +32,6 @@ const collectRoots = (root)=>{
 };
 // Invalidate changed templates and reload only live instances whose definitions use them
 export const reloadChangedTemplates = async (sources, loader = AlpineComponentLoader)=>{
-    const { getInlineComponentName } = await importDeferredLocalModule('./inline-templates.js');
     if (typeof document === 'undefined') return {
         sources: [],
         tags: [],

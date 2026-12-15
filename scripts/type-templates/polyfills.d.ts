@@ -1,5 +1,5 @@
 export interface ACLPolyfillOptions {
-    /** webcomponents-loader.js URL; defaults to the pinned 2.8.0 jsDelivr package. */
+    /** webcomponents-loader.js URL; defaults to the pinned 2.8.1 jsDelivr package. */
     url?: string;
     /** Nonce for the injected top-level script. Configure CSP for the upstream bundle too. */
     nonce?: string;

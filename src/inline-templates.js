@@ -15,13 +15,6 @@ export const getInlineComponentName = (template) => {
     return conciseName || legacyName || null;
 };
 
-// Check one root and its descendants
-export const containsInlineComponentTemplate = (root) =>
-    Boolean(
-        root?.matches?.(INLINE_COMPONENT_TEMPLATE_SELECTOR) ||
-        root?.querySelector?.(INLINE_COMPONENT_TEMPLATE_SELECTOR),
-    );
-
 // Collect matching templates in document order
 export const collectInlineComponentTemplates = (root) => {
     const templates = [];

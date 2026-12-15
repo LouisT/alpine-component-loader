@@ -25,22 +25,7 @@ const moduleSuffix = new URL(import.meta.url).pathname.endsWith('.min.js') ? '.m
         importLocalModule('../props.js'),
     ]);
 // The required component group shares imports; optional behaviors remain behind activation gates
-let environment,
-    environmentPromise,
-    environmentAttempt = 0;
-
-// Share environmental activation and retries
-const loadEnvironment = (loader) => {
-    return (environmentPromise ||= loader._loadEnvironment(environmentAttempt++).then(
-        // Reuse the loaded module synchronously
-        (module) => (environment = module),
-        // Allow activation to retry after failure
-        (error) => {
-            environmentPromise = null;
-            throw error;
-        },
-    ));
-};
+let environment;
 
 // Private custom-element controller with definition context supplied by the facade
 export const withComponentLifecycle = (
@@ -399,7 +384,7 @@ export const withComponentLifecycle = (
 
         _startPolling() {
             this._stopPolling();
-            const interval = parseInt(this.getAttribute('data-fetch-poll') || settings.data.poll);
+            const interval = readNumberAttribute(this, 'data-fetch-poll', settings.data.poll, AlpineComponentLoader);
             if (!(interval > 0)) {
                 this._detachPollingSignals();
                 return;
@@ -451,8 +436,10 @@ export const withComponentLifecycle = (
             }
             if (polling && this._pollSetupPending) return false;
             if (polling) this._pollSetupPending = true;
-            void loadEnvironment(AlpineComponentLoader)
+            void AlpineComponentLoader._loadModule('./environment.js')
                 .then((module) => {
+                    // All owners consult the same module that installed the signal listeners
+                    environment = module;
                     if (!current()) return;
                     if (polling) this._pollSetupPending = false;
                     install(module);
@@ -477,6 +464,11 @@ export const withComponentLifecycle = (
                     });
                 });
             return false;
+        }
+
+        // Polling and triggers share a module even across isolated loaders
+        _isPollingPaused() {
+            return environment?.isPollingPaused(this) ?? false;
         }
 
         _detachPollingSignals() {
@@ -760,7 +752,12 @@ export const withComponentDataGate = (Base, context) => {
         }
 
         _getDataFetchCacheMax() {
-            return readNumberAttribute(this, 'data-fetch-cache-max', Number(settings.data.cacheMax), { min: 0 });
+            return readNumberAttribute(
+                this,
+                'data-fetch-cache-max',
+                Number(settings.data.cacheMax),
+                AlpineComponentLoader,
+            );
         }
 
         _getPollingPauseSetting(attributeName, groupName) {
@@ -859,6 +856,17 @@ export const withComponentRendering = (Base, { AlpineComponentLoader, settings, 
             return await loadExternalDependencies(settings, signal, AlpineComponentLoader);
         }
 
+        // Apply the same exclusions before loading UI and during late projection
+        _isLightSlotNode(node) {
+            if (this._ssrLightNodes?.has(node)) return false;
+            if (node.nodeType !== 1) return true;
+            if (node.hasAttribute('data-acl-placeholder') || node.hasAttribute('data-acl-loading')) {
+                node.remove();
+                return false;
+            }
+            return !node.hasAttribute('data-acl-form-proxy');
+        }
+
         // Capture consumer nodes before loading UI or asynchronous work replaces them
         _captureLightSlots() {
             this._originalLightDom ||= document.createDocumentFragment();
@@ -866,15 +874,7 @@ export const withComponentRendering = (Base, { AlpineComponentLoader, settings, 
             if (!this._hasRenderedContent) {
                 // Keep original consumer nodes while excluding server-rendered content
                 for (const node of Array.from(this.childNodes)) {
-                    if (this._ssrLightNodes?.has(node)) continue;
-                    if (
-                        node.nodeType === 1 &&
-                        (node.hasAttribute('data-acl-placeholder') || node.hasAttribute('data-acl-loading'))
-                    ) {
-                        node.remove();
-                        continue;
-                    }
-                    if (node.nodeType === 1 && node.hasAttribute('data-acl-form-proxy')) continue;
+                    if (!this._isLightSlotNode(node)) continue;
                     this._lightSlotNodes.add(node);
                     this._originalLightDom.appendChild(node);
                 }
@@ -883,7 +883,7 @@ export const withComponentRendering = (Base, { AlpineComponentLoader, settings, 
         }
 
         // Load required transformations concurrently and commit them in render order
-        async _renderSafe(content, lightSlots) {
+        async _renderSafe(content) {
             const signal = this._loadAbortController?.signal,
                 generation = this._loadGeneration;
             // Prevent stale optional imports from committing DOM after cancellation
@@ -1349,11 +1349,6 @@ export const withComponentState = (Base, { AlpineComponentLoader, settings, tagN
             this._aclDebug.templateSource = source;
             return content;
         }
-
-        // Prune obsolete persistent buckets through the owning loader
-        async _pruneCache() {
-            return await AlpineComponentLoader.pruneCaches(settings._templateCachePrefix, settings._templateCacheKey);
-        }
     };
 };
 
@@ -1372,14 +1367,14 @@ export const withComponentLoading = (
         }
 
         // Return existing rendering work directly on the unscheduled path
-        _renderInitialization(content, lightSlots, hydrating, signal) {
+        _renderInitialization(content, hydrating, signal) {
             if (hydrating) return this._hydrateContent(signal);
-            if (!settings.shadow) lightSlots = this._captureLightSlots();
+            if (!settings.shadow) this._captureLightSlots();
             this._root.replaceChildren();
             if (settings.shadow && settings.externalCss.length)
                 // Finish shadow asset loading before rendering the component
-                return this._appendShadowExternalStyles(signal).then(() => this._renderSafe(content, lightSlots));
-            return this._renderSafe(content, lightSlots);
+                return this._appendShadowExternalStyles(signal).then(() => this._renderSafe(content));
+            return this._renderSafe(content);
         }
 
         // Sanitize cloned server markup while retaining per-instance policies
@@ -1630,7 +1625,7 @@ export const withComponentLoading = (
                 this._setLifecycleState('loading');
 
                 // Preserve consumer light-DOM nodes before loading UI can replace the host content
-                let lightSlots = settings.shadow ? null : this._captureLightSlots();
+                if (!settings.shadow) this._captureLightSlots();
 
                 // Emit beforeMount
                 this._dispatchAcl('loadstart', {
@@ -1675,10 +1670,10 @@ export const withComponentLoading = (
                 await (settings.hydrationScheduler
                     ? this._scheduleInitialization(
                           // Queue the render phase only when scheduling is enabled
-                          () => this._renderInitialization(content, lightSlots, hydrating, loadSignal),
+                          () => this._renderInitialization(content, hydrating, loadSignal),
                           loadSignal,
                       )
-                    : this._renderInitialization(content, lightSlots, hydrating, loadSignal));
+                    : this._renderInitialization(content, hydrating, loadSignal));
                 if (generation !== this._loadGeneration) return;
 
                 // Setup event bubbling for Shadow DOM
@@ -1755,8 +1750,8 @@ export const withComponentLoading = (
                         // Clear failed state
                         this._root.replaceChildren();
 
-                        // Render fallback; pass null for slots as fallback usually doesn't slot user content
-                        await this._renderSafe(await this._resolveContent(fallbackSource), null);
+                        // Render fallback content through the same slot-aware rendering path
+                        await this._renderSafe(await this._resolveContent(fallbackSource));
 
                         // Initialize Alpine so fallback content can be interactive
                         await (settings.hydrationScheduler

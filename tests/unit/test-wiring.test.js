@@ -96,3 +96,29 @@ test('CI runs coverage and complete browser suites before merge and after pushes
     ])
         assert.match(staticValidation, new RegExp(`npm run ${required}`));
 });
+
+test('CI stages a versioned site only for main pushes and verifies its ZIP before tagging', async () => {
+    // Keep the browser build separate from the job that can publish a release
+    const workflow = await readProjectFile('.github/workflows/ci.yml'),
+        site = readWorkflowJob(workflow, 'site'),
+        release = readWorkflowJob(workflow, 'release'),
+        steps = site.split(/^      - /m);
+    assert.ok(site.includes("github.event_name == 'push' && github.ref == 'refs/heads/main'"));
+    assert.doesNotMatch(site, /contents: write/);
+    assert.match(site, /node scripts\/version-changed\.mjs "\$BASE_SHA"/);
+    // Both staging and artifact upload must skip ordinary pushes
+    for (const command of ['npm run stage', 'path: _site/']) {
+        const step = steps.find(
+            // Find the step that owns this command or input
+            (entry) => entry.includes(command),
+        );
+        assert.ok(step?.includes("if: steps.version_change.outputs.changed == 'true'"), command);
+    }
+    assert.match(release, /needs: site/);
+    assert.ok(release.includes("if: needs.site.outputs.tag != ''"));
+    assert.ok(release.includes('acl-site-${{ needs.site.outputs.tag }}.zip'));
+    assert.match(
+        release,
+        /unzip -tq "\$ARCHIVE"[\s\S]+git push origin[\s\S]+gh release create "\$TAG" "\$ARCHIVE" --verify-tag/,
+    );
+});

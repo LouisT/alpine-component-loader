@@ -160,8 +160,3 @@ export const registerRouteManifest = async (loader, routeKey, indexOrUrl, option
         integrity: options.integrity || sriFromRevision(route.revision)
     });
 };
-export default {
-    // Configure this value
-    registerManifestFrom,
-    registerRouteManifest
-};

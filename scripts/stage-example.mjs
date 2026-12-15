@@ -1,5 +1,7 @@
+import { browserPackageEntries } from '../server/browser-entries.mjs';
 import { prepareOfflineVariant } from './prepare-offline-variants.mjs';
-import { mkdtemp, readFile, readdir, rename, rm, stat, writeFile, cp, mkdir } from 'node:fs/promises';
+import { statIfPresent } from '../server/file-writer.mjs';
+import { mkdtemp, readFile, readdir, rename, rm, writeFile, cp, mkdir } from 'node:fs/promises';
 import { basename, dirname, join, relative, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { parse } from 'parse5';
@@ -10,8 +12,8 @@ import { alpineRuntime, resolveAlpineFile } from './alpine-runtime.mjs';
 const projectRoot = resolve(dirname(fileURLToPath(import.meta.url)), '..'),
     defaultOutputRoot = resolve(projectRoot, '_site'),
     alpineUrl = alpineRuntime.cdnUrl,
-    fontAwesomeUrl = 'https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css',
-    confettiUrl = 'https://cdn.jsdelivr.net/npm/canvas-confetti@1.6.0/dist/confetti.browser.min.js',
+    fontAwesomeUrl = 'https://cdnjs.cloudflare.com/ajax/libs/font-awesome/7.3.1/css/all.min.css',
+    confettiUrl = 'https://cdn.jsdelivr.net/npm/canvas-confetti@1.9.4/dist/confetti.browser.min.js',
     repositoryUrl = 'https://github.com/LouisT/alpine-component-loader',
     exampleCatalog = new Map([
         [
@@ -53,34 +55,18 @@ const projectRoot = resolve(dirname(fileURLToPath(import.meta.url)), '..'),
         ['hmr', 'requires the development HMR server'],
     ]);
 
-const pathExists = async (path) => {
-    // Guard the path probe against expected missing files
-    try {
-        return await stat(path);
-    } catch (error) {
-        if (error?.code === 'ENOENT') return null;
-        throw error;
-    }
-};
-
 // Publish one staging milestone to the command-line caller
 const reportStageProgress = (message) => process.stdout.write(`[ACL Stage] ${message}\n`);
 
 // Derive the browser import map from the package's actual distribution exports
 export const createStagedPackageImports = async ({ root = projectRoot } = {}) => {
-    const packageJson = JSON.parse(await readFile(resolve(root, 'package.json'), 'utf8')),
-        packageName = String(packageJson.name || ''),
-        imports = {};
-    if (!packageName) throw new TypeError('package.json must define a package name.');
-    // Include only exports backed by browser distribution modules
-    for (const [subpath, definition] of Object.entries(packageJson.exports || {})) {
-        const target = typeof definition === 'string' ? definition : definition?.import;
-        if (typeof target !== 'string' || !target.startsWith('./dist/') || !target.endsWith('.js')) continue;
-        const specifier = subpath === '.' ? packageName : `${packageName}${subpath.slice(1)}`;
-        imports[specifier] = `/${target.slice(2).replace(/\.js$/, '.min.js')}`;
-    }
-    if (!imports[packageName]) throw new TypeError('package.json must expose the browser distribution root.');
-    return imports;
+    const packageJson = JSON.parse(await readFile(resolve(root, 'package.json'), 'utf8'));
+    return Object.fromEntries(
+        browserPackageEntries(packageJson).map(([specifier, file]) => [
+            specifier,
+            `/dist/${file.replace(/\.js$/, '.min.js')}`,
+        ]),
+    );
 };
 
 // Visit one parsed node and its template-aware descendants
@@ -808,14 +794,14 @@ const createStagedPagePreparation = (root, additionalPreparation) => {
 
 // Swap a completed staging directory into place while retaining failure recovery
 const replaceOutput = async (stagedRoot, outputRoot) => {
-    const previous = await pathExists(outputRoot),
+    const previous = await statIfPresent(outputRoot),
         backupRoot = `${outputRoot}.acl-backup-${process.pid}-${Date.now()}`;
     if (previous) await rename(outputRoot, backupRoot);
     // Restore the previous artifact if the final rename fails
     try {
         await rename(stagedRoot, outputRoot);
     } catch (error) {
-        if (previous && !(await pathExists(outputRoot))) await rename(backupRoot, outputRoot);
+        if (previous && !(await statIfPresent(outputRoot))) await rename(backupRoot, outputRoot);
         throw error;
     }
     if (previous)
@@ -864,10 +850,10 @@ export const stageExamples = async (
         preparePage = createStagedPagePreparation(root, dependencies.prepareSkeletonPage);
     // Preflight every input before creating a temporary artifact
     for (const name of exampleNames) {
-        if (!(await pathExists(resolve(root, 'examples', name, 'index.html'))))
+        if (!(await statIfPresent(resolve(root, 'examples', name, 'index.html'))))
             throw new TypeError(`Static example entry does not exist: examples/${name}/index.html`);
     }
-    if (!(await pathExists(resolve(builtRoot, 'index.js'))))
+    if (!(await statIfPresent(resolve(builtRoot, 'index.js'))))
         throw new TypeError('ACL distribution is missing. Run npm run build before staging.');
 
     const packageJson = JSON.parse(await readFile(resolve(root, 'package.json'), 'utf8')),
@@ -879,7 +865,7 @@ export const stageExamples = async (
         await mkdir(resolve(temporaryRoot, 'examples'), { recursive: true });
         await stageDistribution(builtRoot, resolve(temporaryRoot, 'dist'));
         const demoAssets = resolve(root, 'examples/feature-lab/demos');
-        if (await pathExists(demoAssets))
+        if (await statIfPresent(demoAssets))
             await cp(demoAssets, resolve(temporaryRoot, 'examples/feature-lab/demos'), { recursive: true });
         // Copy and transform each selected example in command-line order
         for (const name of exampleNames) {
@@ -966,20 +952,6 @@ export const stageExamples = async (
         minifiedFiles.clear();
     }
 };
-
-// Retain the singular staging helper for repository callers
-export const stageExample = async (
-    { name = 'playground', root = projectRoot, outputRoot = defaultOutputRoot } = {},
-    dependencies = {},
-) =>
-    await stageExamples(
-        {
-            names: [name],
-            root,
-            outputRoot,
-        },
-        dependencies,
-    );
 
 const invokedPath = process.argv[1] ? pathToFileURL(resolve(process.argv[1])).href : null;
 if (invokedPath === import.meta.url) {

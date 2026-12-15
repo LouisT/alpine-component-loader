@@ -23,12 +23,7 @@ export const withSlots = (Base)=>class extends Base {
                 // Exclude loader placeholders while retaining every authored slot node by identity
                 const initialNodes = Array.from(this.childNodes).filter((node)=>{
                     // Select matching items
-                    if (this._ssrLightNodes?.has(node)) return false;
-                    if (node.nodeType === Node.ELEMENT_NODE && (node.hasAttribute('data-acl-placeholder') || node.hasAttribute('data-acl-loading'))) {
-                        node.remove();
-                        return false;
-                    }
-                    if (node.nodeType === Node.ELEMENT_NODE && node.hasAttribute('data-acl-form-proxy')) return false;
+                    if (!this._isLightSlotNode(node)) return false;
                     this._lightSlotNodes.add(node);
                     return true;
                 });

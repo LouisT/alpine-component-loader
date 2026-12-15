@@ -236,5 +236,3 @@ export const withComponentForm = // Run this operation
                 this._syncFormState();
             }
         };
-
-export default withComponentForm;

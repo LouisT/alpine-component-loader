@@ -1,4 +1,4 @@
-import { readFile, writeFile, rm } from 'node:fs/promises';
+import { readFile, writeFile } from 'node:fs/promises';
 import { format, resolveConfig } from 'prettier';
 import {
     optionConstraints,
@@ -75,6 +75,26 @@ ${exported}const createDefaults = (${exported ? 'dataDefaults' : ''}) => (${
             : literal(optionDefaults)
     });
 
+// Keep synchronous facade configuration and activated runtime updates in lockstep
+const configurationGroups = [
+    'data', 'hooks', 'attributes', 'errorCss', 'events', 'security',
+    'observability', 'adaptivePrefetch', 'hydrationScheduler',
+];
+
+// Compute the patch before either layer validates and commits its settings
+${exported}const configurationPatch = (current, options) => {
+    const next = { ...options };
+    configurationGroups.forEach((key) => {
+        // Explicit false disables the group even when defaults are present
+        if (Object.prototype.hasOwnProperty.call(options, key))
+            next[key] = options[key] === false ? false : {
+                ...(current[key] || {}),
+                ...(options[key] || {}),
+            };
+    });
+    return next;
+};
+
 ${helpers(Boolean(exported))}
 
 // Validate allowed option values
@@ -136,7 +156,6 @@ for (const [path, exported] of [
         }),
     );
 }
-await rm(new URL('../src/generated-options.js', import.meta.url), { force: true });
 // Regenerate option fields while preserving generic and callback declaration contracts
 const file = new URL('./type-templates/index.d.ts', import.meta.url);
 let declarations = await readFile(file, 'utf8');

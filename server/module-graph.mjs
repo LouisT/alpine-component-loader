@@ -52,11 +52,9 @@ export const generateModuleGraph = async (directory, packageVersion, capabilitie
                 eager = new Set(),
                 deferred = new Set(),
                 external = new Set(),
-                staticRelative = new Set(),
-                helperEdges = new Set();
-            let preservesInstance = false;
+                staticRelative = new Set();
 
-            const edge = (specifier, kind, helper = false, owner = file) => {
+            const edge = (specifier, kind, owner = file) => {
                     // Keep package edges relative to the distribution root
                     if (!specifier.startsWith('.')) {
                         external.add(specifier);
@@ -68,7 +66,6 @@ export const generateModuleGraph = async (directory, packageVersion, capabilitie
                         return;
                     }
                     (kind === 'eager' ? eager : deferred).add(target);
-                    if (helper) helperEdges.add(target);
                 },
                 visit = (node) => {
                     // Follow structural nodes and recognize the loader import helpers
@@ -83,19 +80,12 @@ export const generateModuleGraph = async (directory, packageVersion, capabilitie
                     if (node.type === 'CallExpression') {
                         if (
                             node.callee?.type === 'MemberExpression' &&
-                            node.callee.property?.value === 'set' &&
-                            node.arguments?.[0]?.expression?.value === 'acl-instance'
-                        )
-                            preservesInstance = true;
-                        if (
-                            node.callee?.type === 'MemberExpression' &&
                             node.callee.property?.value === '_loadModule' &&
                             node.arguments?.[0]?.expression?.type === 'StringLiteral'
                         )
                             edge(
                                 node.arguments[0].expression.value,
                                 'deferred',
-                                false,
                                 resolve(directory, 'runtime/loader.js'),
                             );
                         const name = node.callee?.value || (node.callee?.type === 'Import' ? 'import' : ''),
@@ -116,8 +106,6 @@ export const generateModuleGraph = async (directory, packageVersion, capabilitie
                                 ['importLocalModule', 'importNativeModule', 'importSharedModule'].includes(name)
                                     ? 'eager'
                                     : 'deferred',
-                                name !== 'import' &&
-                                    !(name === 'loadRuntimeModule' && node.arguments?.[1]?.expression?.value === true),
                             );
                     }
                     // Visit structural module edges without evaluating browser code
@@ -133,7 +121,8 @@ export const generateModuleGraph = async (directory, packageVersion, capabilitie
                 deferred: [...deferred].sort(),
                 external: [...external].sort(),
                 staticRelative: [...staticRelative].sort(),
-                instanceEdges: preservesInstance ? [...helperEdges].sort() : [],
+                // Retain the v1 graph field for readers while sharing every internal edge
+                instanceEdges: [],
             };
         }
     };

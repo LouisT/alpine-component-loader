@@ -1,13 +1,15 @@
 # Static SSR and hydration
 
-The Node-only `/ssr` entry uses parse5 to render manifest components without executing Alpine or serializing application
-stores. Shadow components use Declarative Shadow DOM for browser hydration. Light DOM rendering and bounded initial data
-(`dataResolver` or `dataPolicy`) are opt-in.
+Use `alpine-component-loader/ssr` in Node.js 22+ to render HTML on the server. The renderer uses `parse5` and leaves
+Alpine expressions for the browser. The renderer does not serialize application stores. Shadow components use
+Declarative Shadow DOM for browser hydration. Light DOM rendering and bounded initial data (`dataResolver` or
+`dataPolicy`) are opt-in.
 
 SSR and generated precache graphs require URL-backed manifest definitions. Inline JavaScript templates, selector
-sources, and browser template declarations are browser-only; move shared templates to files referenced by the manifest.
+sources, and browser template declarations are browser-only. Move shared templates to files referenced by the manifest.
 
-`parse5` is optional and installed by default. After `npm install --omit=optional`, install it before using SSR:
+The [default package installation](../README.md#package-and-cli-installation) includes the optional `parse5` dependency.
+If you installed with `--omit=optional`, add it before using SSR.
 
 ```bash
 npm install parse5
@@ -15,7 +17,13 @@ npm install parse5
 
 ## End-to-end quick start
 
-Start with `components/profile-card.html`:
+From your application root, create the component and its metadata, generate a manifest, then use that same manifest on
+[the server](#create-the-server-renderer) and [in the browser](#hydrate-with-the-same-manifest). The
+[SSR Feature Lab](../examples/feature-lab-ssr/README.md) demonstrates the full cycle.
+
+### Define the template and props
+
+Save this markup in `components/profile-card.html`.
 
 ```html
 <article x-data="{ count: Number($props.count) }">
@@ -26,15 +34,7 @@ Start with `components/profile-card.html`:
 </article>
 ```
 
-Generate the component manifest:
-
-```bash
-npx alpine-component-loader manifest components --out acl-manifest.json
-npx alpine-component-loader validate acl-manifest.json
-```
-
-The generator adds the source and SHA-256 `templateRevision`. Declare Shadow DOM and props in the adjacent
-`components/profile-card.acl.json` sidecar:
+Declare Shadow DOM and props in the adjacent `components/profile-card.acl.json` sidecar.
 
 ```json
 {
@@ -58,14 +58,20 @@ The generator adds the source and SHA-256 `templateRevision`. Declare Shadow DOM
 }
 ```
 
-Generate the component-sidecar schema once for editor validation, then safely refresh the manifest:
+### Generate and check the manifest
+
+The first command writes the optional sidecar schema for your editor. The next two generate and validate the component
+manifest. `--update` also works for a new manifest.
 
 ```bash
 npx alpine-component-loader schema --kind component --out acl-component.schema.json
 npx alpine-component-loader manifest components --out acl-manifest.json --update
+npx alpine-component-loader validate acl-manifest.json
 ```
 
-The manifest combines generated source/revision fields with sidecar options, metadata, dependencies, and groups:
+Keep the complete generated SHA-256 revision. The example abbreviates it.
+
+ACL combines each generated source and revision with the sidecar options, metadata, dependencies, and groups.
 
 ```json
 {
@@ -102,7 +108,8 @@ components. Add `--prune` to delete missing entries. See [manifest ownership rul
 
 ## Create the server renderer
 
-Load the parsed manifest and give local templates an explicit project root:
+Save this Node.js module as `render.mjs` beside `acl-manifest.json`. Supply an avatar at the example URL or change it to
+an existing image.
 
 ```js
 import { readFile } from 'node:fs/promises';
@@ -122,12 +129,18 @@ const html = await renderer.render('profile-card', {
         avatar: '<img src="/avatars/ada.webp" alt="">',
     },
 });
+console.log(html);
 ```
 
-Renderer construction options are:
+Run `node render.mjs` from the application root. Check the output for `<profile-card>`, the revision marker, and a
+declarative shadow template. Return `html` inside the body of your server response. The resulting markup still contains
+Alpine expressions.
+
+### Renderer options
 
 | Option             | Default                    | Contract                                                                                      |
 | ------------------ | -------------------------- | --------------------------------------------------------------------------------------------- |
+| `concurrency`      | `8`                        | Positive integer limiting concurrent batch work.                                              |
 | `manifest`         | required                   | Parsed version-one component manifest.                                                        |
 | `root`             | required for local sources | Project boundary used for local template resolution and traversal checks.                     |
 | `fetch`            | `globalThis.fetch`         | Fetch implementation for remote templates.                                                    |
@@ -138,25 +151,27 @@ Renderer construction options are:
 | `maxRedirects`     | `5`                        | Non-negative remote-template redirect bound.                                                  |
 | `renderLightDom`   | `false`                    | Default opt-in for rendering non-shadow definitions on the server.                            |
 | `dataResolver`     | none                       | Application callback for bounded JSON-safe initial data.                                      |
-| `dataPolicy`       | none                       | Declarative, origin-bounded component request policy; mutually exclusive with `dataResolver`. |
+| `dataPolicy`       | none                       | Declarative, origin-bounded component request policy. Mutually exclusive with `dataResolver`. |
 | `security`         | `{}`                       | SSR URL-policy override applied with built-in sanitization.                                   |
 
 The renderer exposes asynchronous `render()`, `renderMany()`, and `renderStream()`. Synchronous `clearCache()` clears
 this renderer’s template and parsed-tree caches.
 
-Per-render options are:
+### Per-render options
 
-| Option         | Default               | Contract                                                |
-| -------------- | --------------------- | ------------------------------------------------------- |
-| `props`        | `{}`                  | Declared component props serialized to host attributes. |
-| `attributes`   | `{}`                  | Additional safe host attributes.                        |
-| `slots`        | `{}`                  | Default string or default/named slot values.            |
-| `resolveData`  | `true`                | Run the configured resolver/policy for this render.     |
-| `lightDom`     | renderer default      | Override Light DOM SSR for this request.                |
-| `hydrate`      | definition or `eager` | `eager`, `visible`, `idle`, `interaction`, or `media`.  |
-| `hydrateMedia` | definition value      | Required media query for `hydrate: "media"`.            |
+| Option         | Default               | Contract                                                    |
+| -------------- | --------------------- | ----------------------------------------------------------- |
+| `signal`       | none                  | Abort signal for this render and its cooperative callbacks. |
+| `props`        | `{}`                  | Declared component props serialized to host attributes.     |
+| `attributes`   | `{}`                  | Additional safe host attributes.                            |
+| `slots`        | `{}`                  | Default string or default/named slot values.                |
+| `resolveData`  | `true`                | Run the configured resolver/policy for this render.         |
+| `lightDom`     | renderer default      | Override Light DOM SSR for this request.                    |
+| `hydrate`      | definition or `eager` | `eager`, `visible`, `idle`, `interaction`, or `media`.      |
+| `hydrateMedia` | definition value      | Required media query for `hydrate: "media"`.                |
 
-The result contains the host, hydration markers, a serializable declarative shadow template, and sanitized slot content:
+In the output, look for the host, hydration markers, a serializable declarative shadow template, and sanitized slot
+content.
 
 ```html
 <profile-card
@@ -173,12 +188,12 @@ The result contains the host, hydration markers, a serializable declarative shad
 </profile-card>
 ```
 
-Props must be declared in `options.attributes`. Booleans become presence attributes; arrays and objects become JSON.
+Props must be declared in `options.attributes`. Booleans become presence attributes. Arrays and objects become JSON.
 Unknown props, inline handlers, and reserved ACL hydration attributes are rejected. Other host attributes are escaped.
 
 ## Batch rendering and cache control
 
-`renderMany()` renders independent components concurrently and preserves request order:
+Use `renderMany()` to render components concurrently and keep the results in request order.
 
 ```js
 const [primary, secondary] = await renderer.renderMany([
@@ -195,8 +210,8 @@ const [primary, secondary] = await renderer.renderMany([
 ]);
 ```
 
-Templates are cached by resolved source and revision. Clear the cache after changing templates in a long-running
-process:
+Templates are cached by resolved source and revision. In a long-running process, clear the cache when you change
+templates.
 
 ```js
 renderer.clearCache();
@@ -204,7 +219,10 @@ renderer.clearCache();
 
 ## Hydrate with the same manifest
 
-Serve the same `acl-manifest.json` to the browser, register it before startup, and load Alpine normally:
+Serve the same manifest and template files from your site root. In a browser module, use
+[the ESM import map](polyfills.md#bootstrap-before-application-imports) or the
+[Vite plugin](manifests-and-cli.md#vite-integration). Start Alpine once. The code below assumes an HTML response
+containing the host from `render.mjs`.
 
 ```js
 import Alpine from 'alpinejs';
@@ -212,22 +230,20 @@ import AlpineComponentLoader from 'alpine-component-loader/core';
 
 window.Alpine = Alpine;
 
-const response = await fetch('/acl-manifest.json');
-if (!response.ok) throw new Error(`Manifest request failed: ${response.status}`);
-
-const manifest = await response.json();
-await AlpineComponentLoader.registerManifest(manifest);
-const loaderStart = AlpineComponentLoader.start();
+await AlpineComponentLoader.registerManifestFrom('/acl-manifest.json');
 Alpine.start();
-await loaderStart;
+await AlpineComponentLoader.start();
 ```
 
+Verify that **Ada** and **Visits: 3** appear. Click the button and check that the count becomes 4. Inspect the host for
+`data-acl-hydrated` and the Network panel for the absence of a second template fetch.
+
 Explicit manifest registration lets `/core` skip discovery and load hydration support on demand. Register any boundary,
-dynamic, or declarative built-ins before startup; the root entry can discover them. See [explicit startup](core.md). For
+dynamic, or declarative built-ins before startup. The root entry can discover them. See [explicit startup](core.md). For
 Web Components fallback, await [`loadPolyfills()` in a separate bootstrap](polyfills.md) before importing this client.
 Polyfills still require ESM/ES2022 support and matching SSR markers and revisions.
 
-Shadow hydration is selected only when all of these conditions hold:
+Shadow hydration requires all of the following conditions.
 
 - The registered definition uses `shadow: true`.
 - The host has `data-acl-ssr` and a direct marked Declarative Shadow DOM template or an already-adopted shadow root.
@@ -238,7 +254,7 @@ Matching markup skips the template request. Assets, data, persistence, event for
 initialize once between `acl:hydrationstart` and `acl:hydrationend`.
 
 Per-render `hydrate` (`eager`, `visible`, `idle`, `interaction`, or `media`) and `hydrateMedia` override manifest
-defaults. Deferred modes require valid SSR markup. `data-acl-hydration-state` reports progress; hydration or teardown
+defaults. Deferred modes require valid SSR markup. `data-acl-hydration-state` reports progress. Hydration or teardown
 releases trigger resources.
 
 The [SSR Feature Lab](../examples/feature-lab-ssr/README.md) demonstrates in-place hydration and revision-mismatch
@@ -253,7 +269,7 @@ succeeds.
 
 ## Roots, base paths, and local files
 
-For a relative component source, the renderer resolves:
+For a relative component source, the renderer resolves the path as shown below.
 
 ```text
 root + manifest.basePath + component.source
@@ -262,13 +278,14 @@ root + manifest.basePath + component.source
 For example, a root of `/srv/app`, a `basePath` of `public`, and a source of `components/profile-card.html` resolve to
 `/srv/app/public/components/profile-card.html`.
 
-Local Shadow sources require `root`. Resolved symlinks must remain beneath it; directories, missing files, unsupported
-schemes, selectors, and escaping paths are rejected.
+Rendering local templates requires `root` for both Shadow DOM and opt-in Light DOM. Resolved symlinks must remain
+beneath it. Directories, missing files, unsupported schemes, selectors, and escaping paths are rejected.
 
 ## Remote templates and application resolvers
 
-Built-in remote loading allows HTTPS only, rejects credentials and private/reserved destinations, and enforces timeout,
-byte, and redirect limits. Each redirect is validated:
+Use HTTPS URLs in the manifest for this example. The default loader checks credentials and resolved addresses, rejects
+private or reserved destinations, and enforces byte and redirect limits. It checks each redirect and applies the timeout
+per request, including body consumption.
 
 ```js
 const renderer = createSSRRenderer({
@@ -280,12 +297,14 @@ const renderer = createSSRRenderer({
 });
 ```
 
-Custom `fetch` or `resolver` enables application-controlled private or authenticated retrieval. The application owns
-authorization, destination validation, and tenant isolation:
+Supplying a custom template `fetch` or `resolver` relaxes the default credential and private-address checks. HTTPS
+remains required for remote templates. Your application owns authorization, destination validation, and tenant
+isolation. The following example assumes two application-provided functions.
 
 ```js
 const renderer = createSSRRenderer({
     manifest,
+    root,
     fetch: authenticatedFetch,
     resolver: async (source, definition) => resolveTenantTemplate(source, definition),
 });
@@ -295,7 +314,9 @@ Resolvers return a local path or HTTPS URL. Loading, size, and revision checks s
 
 ## Opt-in initial data resolution
 
-`dataResolver` fills the configured target (default `$props.$data`) without executing Alpine or following `data.src`:
+`dataResolver` fills the configured target (default `$props.$data`) without executing Alpine or following `data.src`.
+The following examples assume your manifest also declares an `id` prop, the render passes it, and your application
+supplies the database client. Only return values the browser may receive.
 
 ```js
 const renderer = createSSRRenderer({
@@ -315,7 +336,9 @@ client loading, and skips the first configured data request. Resolver errors rej
 ## Explicit SSR data-request policy
 
 `dataPolicy` and `dataResolver` are mutually exclusive. To follow JSON-safe manifest `options.data`, provide a base URL
-and exact allowed origins or an authorization callback:
+and exact allowed origins or an authorization callback. Use HTTPS for requests and redirects. Define `options.data.src`
+in the manifest, for example `"/profiles/:id"`, and replace the example API origin. Without a configured source, ACL
+skips the policy request.
 
 ```js
 const renderer = createSSRRenderer({
@@ -339,9 +362,12 @@ const renderer = createSSRRenderer({
 });
 ```
 
-Methods default to GET/HEAD; others require `allowUnsafeMethods: true`. Credential URLs, private/reserved destinations,
-and unauthorized origins or redirects are rejected. Each redirect is checked. Sensitive authorization/cookie headers
-require `allowSensitiveHeaders`. Timeout, redirect, and byte limits also apply with custom fetch.
+The policy defaults to GET, a 5,000 ms timeout per request, a 256 KiB response limit, and three redirects. GET and HEAD
+are permitted by default. Other methods require `allowUnsafeMethods: true`. Use GET for initial data because the
+response must contain JSON. An allowed origin passes directly. For other origins, `authorize(request, context)` must
+return `true`. Credential URLs, private/reserved destinations, and unauthorized origins or redirects are rejected. Each
+redirect is checked. Sensitive authorization/cookie headers require `allowSensitiveHeaders`. Timeout, redirect, and byte
+limits also apply with custom fetch.
 
 Only JSON responses become initial data. Browser hooks, DOM callbacks, polling, streaming/blob responses, and browser
 cache behavior are excluded. `resolveData: false` skips resolver and policy work.
@@ -349,7 +375,8 @@ cache behavior are excluded. `resolveData: false` skips resolver and policy work
 ## Opt-in Light DOM SSR
 
 Set `renderLightDom: true` on the renderer or `lightDom: true` for one render to emit the sanitized component template
-for a Light DOM definition:
+for a Light DOM definition. This separate example assumes the manifest defines `account-summary` with an `accountId`
+prop and an `actions` slot.
 
 ```js
 const renderer = createSSRRenderer({
@@ -367,31 +394,36 @@ const html = await renderer.render('account-summary', {
 ```
 
 Default and named consumer nodes are projected into transparent slot anchors without executing the template. Output
-includes revision and hydration markers; the browser sanitizes it before Alpine starts. Light DOM defaults to a
+includes revision and hydration markers. The browser sanitizes it before Alpine starts. Light DOM defaults to a
 client-fallback host, so server rendering requires opt-in.
 
 ## Revision and security guarantees
 
-`sha256-` revisions are checked against template bytes; mismatches reject rendering. Regenerate revisions after template
+`sha256-` revisions are checked against template bytes. Mismatches reject rendering. Regenerate revisions after template
 changes. They also partition browser caches and prevent hydration of stale markup.
 
 SSR sanitization removes scripts, inline handlers, executable URLs, `<base>`, refresh metadata, and `srcdoc` from
-templates and slots. Applications can supply a stricter URL policy:
-
-```js
-const renderer = createSSRRenderer({
-    manifest,
-    root,
-    security: {
-        urlPolicy(url) {
-            return url.startsWith('/') || url.startsWith('https://cdn.example.com/');
-        },
-    },
-});
-```
+templates and slots. Apply a stricter [shared URL policy](security.md#ssr-and-hydration-parity) with
+`security.urlPolicy`. Compare parsed origins using your trusted application base.
 
 The browser sanitizes again before Alpine starts. Custom policies cannot restore rejected content or override ACL-owned
 host attributes.
+
+### Sanitize an HTML fragment
+
+Use the named export `sanitizeSSRHtml(html, security?, context?)` to apply the server's markup checks without creating a
+renderer. It accepts an HTML string and returns the serialized fragment synchronously.
+
+```js
+import { sanitizeSSRHtml } from 'alpine-component-loader/ssr';
+
+const html = sanitizeSSRHtml('<p onclick="showDetails()">Details</p>');
+// html is '<p>Details</p>'
+```
+
+The optional `security` object accepts the same `urlPolicy` as the renderer. The callback receives the URL and a copy of
+your optional `context` with `element` and `attribute` set to the names being checked. Returning `false` or throwing
+removes that attribute.
 
 ## Troubleshooting
 
@@ -412,8 +444,9 @@ needed.
 
 ### The revision fails after a template edit
 
-Generate a fresh manifest to a temporary path, copy the new `templateRevision` into the enriched manifest, and restart
-or clear the renderer cache.
+Run `npx alpine-component-loader manifest components --out acl-manifest.json --update`, validate the result, and reload
+the manifest into a new renderer. Clearing cached templates alone leaves the old revision in the renderer’s manifest.
+Serve the same updated file to the browser and check for successful hydration.
 
 See the [SSR Feature Lab](../examples/feature-lab-ssr/README.md) and [Security and Trusted Types](security.md).
 
@@ -422,12 +455,18 @@ See the [SSR Feature Lab](../examples/feature-lab-ssr/README.md) and [Security a
 `concurrency` defaults to eight. `renderMany(requests, { concurrency, signal })` and
 `renderStream(requests, { concurrency, signal })` share a bounded engine. The stream yields HTML in input order and
 starts at most one concurrency window ahead of consumption, even when an early render is slow. Abort, iterator closure,
-or the first failure stops new work and releases batch-owned template subscriptions; yielded HTML remains delivered.
-Individual render options also accept `signal`; resolver/data callbacks receive it for cooperative cancellation.
+or the first failure stops new work and releases batch-owned template subscriptions. Yielded HTML remains delivered.
+Individual render options also accept `signal`. Resolver/data callbacks receive it for cooperative cancellation.
+
+In a Node.js response handler, pause when the writable buffer fills. The following loop assumes your handler supplies
+`response`, `requests`, and a `signal` that aborts on disconnect. See the
+[streaming example](../examples/feature-lab-ssr/stream-demo.mjs) for handling closed connections.
 
 ```js
+import { once } from 'node:events';
+
 for await (const html of renderer.renderStream(requests, { concurrency: 8, signal })) {
-    response.write(html);
+    if (!response.write(html)) await once(response, 'drain', { signal });
 }
 ```
 

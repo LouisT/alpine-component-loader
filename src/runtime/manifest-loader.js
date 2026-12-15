@@ -208,9 +208,3 @@ export const registerRouteManifest = // Run this operation
             integrity: options.integrity || sriFromRevision(route.revision),
         });
     };
-
-export default {
-    // Configure this value
-    registerManifestFrom,
-    registerRouteManifest,
-};

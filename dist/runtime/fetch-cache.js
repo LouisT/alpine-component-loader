@@ -6,8 +6,6 @@ const moduleSuffix = new URL(import.meta.url).pathname.endsWith('.min.js') ? '.m
     importLocalModule('./config.js'),
     importLocalModule('./values.js')
 ]);
-const { getContext } = await importLocalModule('./context.js');
-export const dataFetchCache = getContext().dataEntries ||= new Map();
 // Remove non-semantic request fields and canonicalize headers for cache identity
 export const normalizeRequestForCache = (options = {})=>{
     const normalized = {};
@@ -121,25 +119,24 @@ export const parseBodyValue = (value)=>{
     return value;
 };
 // Evict only settled data entries until the configured cache bound is satisfied
+const pruneEntries = (entries, settings)=>{
+    const max = Number(settings?.cacheMax ?? 100);
+    if (!Number.isFinite(max)) return;
+    const limit = Math.max(0, Math.floor(max));
+    let overflow = entries.size - limit;
+    if (overflow <= 0) return;
+    // Process each entry
+    for (const [key, entry] of entries){
+        if (overflow <= 0) break;
+        if (entry.settled !== false) {
+            entries.delete(key);
+            overflow--;
+        }
+    }
+};
 // Construct cache storage and pruning for one loader owner
 export const createDataCache = (AlpineComponentLoader)=>{
     const dataFetchCache = AlpineComponentLoader._context.dataEntries ||= new Map();
-    // Prune the owning loader data cache using effective limits
-    const pruneDataFetchCache = (settings = null)=>{
-        const max = Number(settings?.cacheMax ?? 100);
-        if (!Number.isFinite(max)) return;
-        const limit = Math.max(0, Math.floor(max));
-        let overflow = dataFetchCache.size - limit;
-        if (overflow <= 0) return;
-        // Process each entry
-        for (const [key, entry] of dataFetchCache){
-            if (overflow <= 0) break;
-            if (entry.settled !== false) {
-                dataFetchCache.delete(key);
-                overflow--;
-            }
-        }
-    };
     class Management {
         static clearDataCache(finalUrlOrKey = null) {
             // Evict shared lookup ownership while allowing active subscribers to finish safely
@@ -219,26 +216,10 @@ export const createDataCache = (AlpineComponentLoader)=>{
     return {
         dataFetchCache,
         getDataCacheKey,
-        normalizeRequestForCache,
         parseBodyValue,
-        pruneDataFetchCache,
+        // Limit eviction to this loader
+        pruneDataFetchCache: (settings = null)=>pruneEntries(dataFetchCache, settings),
         clearDataCache: Management.clearDataCache,
         getDataCacheInfo: Management.getDataCacheInfo
     };
-};
-// Retain compatibility pruning for the default-context cache
-export const pruneDataFetchCache = (settings = null)=>{
-    const max = Number(settings?.cacheMax ?? 100);
-    if (!Number.isFinite(max)) return;
-    const limit = Math.max(0, Math.floor(max));
-    let overflow = dataFetchCache.size - limit;
-    if (overflow <= 0) return;
-    // Process each entry
-    for (const [key, entry] of dataFetchCache){
-        if (overflow <= 0) break;
-        if (entry.settled !== false) {
-            dataFetchCache.delete(key);
-            overflow--;
-        }
-    }
 };

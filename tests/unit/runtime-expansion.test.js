@@ -247,6 +247,17 @@ test('route crawling observes hosts in the document and open shadow roots', asyn
             <script>
                 const root = document.querySelector('#shadow').attachShadow({ mode: 'open' });
                 root.innerHTML = '<unknown-card data-acl-component></unknown-card>';
+                const nested = document.querySelector('example-card').attachShadow({ mode: 'open' });
+                nested.innerHTML = '<nested-card data-acl-component></nested-card>';
+                const leaf = nested.firstElementChild.attachShadow({ mode: 'open' });
+                leaf.innerHTML = '<base-card data-acl-component></base-card>';
+                const query = leaf.querySelectorAll.bind(leaf);
+                let scans = 0;
+                leaf.querySelectorAll = selector => {
+                    if (selector === '[data-acl-component]' && ++scans > 1)
+                        throw new Error('Repeated discovery of the same root');
+                    return query(selector);
+                };
             </script>
         </body>`,
     );
@@ -265,12 +276,10 @@ test('route crawling observes hosts in the document and open shadow roots', asyn
         force: true,
     });
     assert.deepEqual(result.index.routes.home.components, ['base-card', 'example-card']);
-    assert.ok(
-        result.warnings.some(
-            // Find the diagnostic for the crawled unknown host
-            (warning) => warning.includes('<unknown-card>'),
-        ),
-    );
+    assert.deepEqual(result.warnings, [
+        'Route "home" observed unknown component <nested-card>.',
+        'Route "home" observed unknown component <unknown-card>.',
+    ]);
 });
 
 test('manifest URL loading deduplicates per loader, resolves paths, retries failures, and looks up exact routes', async () => {

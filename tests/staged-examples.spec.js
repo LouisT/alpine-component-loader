@@ -92,7 +92,7 @@ test('the default static catalog navigates to all four backend-free examples', a
         });
     });
     await page.route(
-        'https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css',
+        'https://cdnjs.cloudflare.com/ajax/libs/font-awesome/7.3.1/css/all.min.css',
         // Fulfill the optional Feature Lab stylesheet deterministically
         (route) =>
             route.fulfill({
@@ -101,7 +101,7 @@ test('the default static catalog navigates to all four backend-free examples', a
             }),
     );
     await page.route(
-        'https://cdn.jsdelivr.net/npm/canvas-confetti@1.6.0/dist/confetti.browser.min.js',
+        'https://cdn.jsdelivr.net/npm/canvas-confetti@1.9.4/dist/confetti.browser.min.js',
         // Fulfill the optional Feature Lab script deterministically
         (route) =>
             route.fulfill({

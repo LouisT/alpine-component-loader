@@ -21,7 +21,6 @@ const temporaryDirectories = new Set(),
             width: 600,
             height: 240,
             inlineSizing: 'fixed',
-            constrainInlineSize: true,
             blocks: [
                 {
                     x: 5,
@@ -41,7 +40,6 @@ const temporaryDirectories = new Set(),
             width: 360,
             height: 320,
             inlineSizing: 'fill',
-            constrainInlineSize: false,
             blocks: [
                 {
                     x: 8,
@@ -116,7 +114,6 @@ test('renders every fixed, relative, end, stretch, inline, and positioned geomet
             width: 400,
             height: 120,
             inlineSizing: 'layout',
-            constrainInlineSize: false,
             layout: {
                 marginBlockStart: 1,
                 marginInlineEnd: 2,
@@ -367,16 +364,12 @@ const createBrowserStub = ({
     };
 };
 
-test('ignores ready component types that have no capturable layout', async () => {
-    // Exercise the test scenario
-    const directory = await mkdtemp(join(tmpdir(), 'acl-skeleton-layoutless-'));
+// Give each discovery scenario its own browser, output directory and progress log
+const captureDesktop = async (prefix, browserOptions) => {
+    const directory = await mkdtemp(join(tmpdir(), prefix));
     temporaryDirectories.add(directory);
     const progress = [],
-        stub = createBrowserStub({
-            captures: { 'user-card': variants.desktop },
-            tags: ['user-card', 'hidden-diagnostics'],
-            capturableTags: ['user-card'],
-        }),
+        stub = createBrowserStub(browserOptions),
         result = await generateSkeletons(
             {
                 target: {
@@ -404,6 +397,20 @@ test('ignores ready component types that have no capturable layout', async () =>
                 onProgress: (message) => progress.push(message),
             },
         );
+    return {
+        stub,
+        result,
+        progress,
+    };
+};
+
+test('ignores ready component types that have no capturable layout', async () => {
+    // Exercise the test scenario
+    const { result, progress } = await captureDesktop('acl-skeleton-layoutless-', {
+        captures: { 'user-card': variants.desktop },
+        tags: ['user-card', 'hidden-diagnostics'],
+        capturableTags: ['user-card'],
+    });
     assert.deepEqual(result.components, ['user-card']);
     assert.deepEqual(result.failures, []);
     assert.match(progress.join('\n'), /Ignoring 1 ready component type without capturable layout/);
@@ -411,37 +418,9 @@ test('ignores ready component types that have no capturable layout', async () =>
 
 test('waits for asynchronous component registration before route discovery', async () => {
     // Exercise the test scenario
-    const directory = await mkdtemp(join(tmpdir(), 'acl-skeleton-registration-'));
-    temporaryDirectories.add(directory);
-    const progress = [],
-        stub = createBrowserStub({ registrationPending: true }),
-        result = await generateSkeletons(
-            {
-                target: {
-                    type: 'remote',
-                    url: 'https://example.test/',
-                },
-                routes: [],
-                viewports: {
-                    desktop: {
-                        width: 800,
-                        height: 600,
-                    },
-                },
-                include: [],
-                exclude: [],
-                timeout: 10_000,
-                mode: 'css',
-                breakpoint: 700,
-                outDir: directory,
-                force: true,
-            },
-            {
-                browserType: stub.browserType,
-                // Run the on progress operation
-                onProgress: (message) => progress.push(message),
-            },
-        );
+    const { result, progress, stub } = await captureDesktop('acl-skeleton-registration-', {
+        registrationPending: true,
+    });
     assert.deepEqual(result.components, ['user-card']);
     assert.equal(stub.pages[0].registrationWaited, true);
     assert.equal(stub.pages[0].registrationWaitOptions.timeout, 5_000);
@@ -450,40 +429,10 @@ test('waits for asynchronous component registration before route discovery', asy
 
 test('waits for a component inserted after the initial document scan', async () => {
     // Exercise the test scenario
-    const directory = await mkdtemp(join(tmpdir(), 'acl-skeleton-late-insertion-'));
-    temporaryDirectories.add(directory);
-    const progress = [],
-        stub = createBrowserStub({
-            registrationPending: true,
-            registrationTags: [],
-        }),
-        result = await generateSkeletons(
-            {
-                target: {
-                    type: 'remote',
-                    url: 'https://example.test/',
-                },
-                routes: [],
-                viewports: {
-                    desktop: {
-                        width: 800,
-                        height: 600,
-                    },
-                },
-                include: [],
-                exclude: [],
-                timeout: 10_000,
-                mode: 'css',
-                breakpoint: 700,
-                outDir: directory,
-                force: true,
-            },
-            {
-                browserType: stub.browserType,
-                // Run the on progress operation
-                onProgress: (message) => progress.push(message),
-            },
-        );
+    const { result, progress, stub } = await captureDesktop('acl-skeleton-late-insertion-', {
+        registrationPending: true,
+        registrationTags: [],
+    });
     assert.deepEqual(result.components, ['user-card']);
     assert.equal(stub.pages[0].registrationWaited, true);
     assert.match(progress.join('\n'), /after the initial document scan/);
@@ -491,37 +440,7 @@ test('waits for a component inserted after the initial document scan', async () 
 
 test('activates deferred component types after registration before waiting for readiness', async () => {
     // Exercise the test scenario
-    const directory = await mkdtemp(join(tmpdir(), 'acl-skeleton-deferred-'));
-    temporaryDirectories.add(directory);
-    const progress = [],
-        stub = createBrowserStub({ deferredCount: 1 }),
-        result = await generateSkeletons(
-            {
-                target: {
-                    type: 'remote',
-                    url: 'https://example.test/',
-                },
-                routes: [],
-                viewports: {
-                    desktop: {
-                        width: 800,
-                        height: 600,
-                    },
-                },
-                include: [],
-                exclude: [],
-                timeout: 10_000,
-                mode: 'css',
-                breakpoint: 700,
-                outDir: directory,
-                force: true,
-            },
-            {
-                browserType: stub.browserType,
-                // Run the on progress operation
-                onProgress: (message) => progress.push(message),
-            },
-        );
+    const { result, progress, stub } = await captureDesktop('acl-skeleton-deferred-', { deferredCount: 1 });
     assert.deepEqual(result.components, ['user-card']);
     assert.equal(stub.pages[0].activationEvaluated, true);
     assert.match(progress.join('\n'), /Activated 1 deferred component type after registration/);

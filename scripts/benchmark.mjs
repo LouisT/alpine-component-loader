@@ -119,7 +119,6 @@ try {
                         ? '<style>p { color: rgb(1, 2, 3); }</style><slot><p>Fallback</p></slot><script>window.benchmarkScript = true;</script>'
                         : '<p x-text="$props.label"></p>',
                     loaders = scenario.multiple ? [createLoader(), createLoader()] : [Loader];
-                Loader.config({ autoStart: false });
                 // Activate identical definitions through independent owners in the loader diagnostic
                 for (const [index, owner] of loaders.entries()) {
                     const definition = {

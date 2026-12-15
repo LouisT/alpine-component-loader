@@ -53,6 +53,7 @@ export const toUrlValue = (value)=>encodeURIComponent(typeof value === 'object' 
 // Serialize structured query values as JSON and scalars as strings
 export const toParamValue = (value)=>typeof value === 'object' && value !== null ? JSON.stringify(value) : String(value);
 // Merge fetch options in order while combining headers case-insensitively
+// BEGIN SHARED FETCH OPTIONS
 export const mergeFetchOptions = (...optionsList)=>{
     const merged = {}, headers = new Headers();
     let hasHeaders = false;
@@ -71,6 +72,7 @@ export const mergeFetchOptions = (...optionsList)=>{
     if (hasHeaders) merged.headers = Object.fromEntries(headers.entries());
     return merged;
 };
+// END SHARED FETCH OPTIONS
 // Flatten nested objects and arrays into bracketed URLSearchParams keys
 export const toSearchParamsDeep = (obj)=>{
     const params = new URLSearchParams(), // Recursively preserve object paths and repeat array keys in source order

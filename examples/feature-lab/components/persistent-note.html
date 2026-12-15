@@ -63,8 +63,8 @@
     <input x-model="$props.note" aria-label="Persistent note" />
     <div class="actions">
         <button @click="$props.count = ($props.count || 0) + 1">Count <span x-text="$props.count || 0"></span></button>
-        <button @click="flush()" :aria-label="`Flush ${$props.storage || 'custom adapter'}`">Flush now</button>
-        <button @click="clear()" :aria-label="`Clear ${$props.storage || 'custom adapter'}`">
+        <button @click="flush()" :aria-label="`Flush now to ${$props.storage || 'custom adapter'}`">Flush now</button>
+        <button @click="clear()" :aria-label="`Clear stored record from ${$props.storage || 'custom adapter'}`">
             Clear stored record
         </button>
     </div>

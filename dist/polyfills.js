@@ -4,7 +4,7 @@
 
 const suffix = import.meta.url.split(/[?#]/)[0].endsWith('.min.js') ? '.min.js' : '.js', // Bootstrap without requiring the URL constructor that the full bundle can provide
 importLocalModule = (specifier)=>import(/* @vite-ignore */ specifier.replace(/\.js$/, suffix)), { ACLLoadError } = await importLocalModule('./acl-load-error.js'), { getContext, runWhenWebComponentsReady } = await importLocalModule('./runtime/context.js'), // Module-capable engines retain intrinsic promises even when the global constructor needs repair
-AsyncPromise = (async ()=>{})().constructor, nativeArrayFrom = Array.from, defaultUrl = 'https://cdn.jsdelivr.net/npm/@webcomponents/webcomponentsjs@2.8.0/webcomponents-loader.js';
+AsyncPromise = (async ()=>{})().constructor, nativeArrayFrom = Array.from, defaultUrl = 'https://cdn.jsdelivr.net/npm/@webcomponents/webcomponentsjs@2.8.1/webcomponents-loader.js';
 // Complete iterable and mapping support omitted by the upstream Array.from shim
 const completeArrayFrom = ()=>{
     if (Array.from({

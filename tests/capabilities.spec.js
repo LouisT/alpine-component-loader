@@ -631,3 +631,141 @@ test('disposing a facade during initial activation prevents late registration', 
         }),
     ).toBe(false);
 });
+
+test('overlapping manifest roots preserve dependency order and root exclusions', async ({ page }) => {
+    // A shared dependency appears once, even when it is also an explicit root
+    await preparePage(page, '<template id="graph-template"><p>Graph</p></template>');
+    const result = await page.evaluate(async () => {
+        // Register children out of traversal order so the two orders are distinguishable
+        const { createLoader } = await import('/dist/index.js'),
+            loader = createLoader(),
+            source = '#graph-template';
+        await loader.registerManifest({
+            version: 1,
+            components: {
+                'graph-base': source,
+                'graph-left': {
+                    source,
+                    dependencies: ['graph-base'],
+                },
+                'graph-right': {
+                    source,
+                    dependencies: ['graph-base'],
+                },
+                'graph-root': {
+                    source,
+                    dependencies: ['graph-right', 'graph-left'],
+                },
+            },
+        });
+        const roots = ['GRAPH-ROOT', 'graph-right', 'graph-root', 'graph-missing'],
+            direct = loader.getDependencies('graph-root'),
+            transitive = loader.getDependencies('GRAPH-ROOT', { transitive: true }),
+            all = await loader.prefetchGraph(roots),
+            children = await loader.prefetchGraph(roots, { includeRoots: false });
+        await loader.dispose({ clearPersistentCaches: false });
+        return {
+            direct,
+            transitive,
+            all: Object.keys(all),
+            children: Object.keys(children),
+            // Every inline source should resolve without a network request
+            statuses: Object.values(all).map((result) => result.status),
+        };
+    });
+    expect(result).toEqual({
+        direct: ['graph-right', 'graph-left'],
+        transitive: ['graph-base', 'graph-right', 'graph-left'],
+        all: ['graph-base', 'graph-right', 'graph-left', 'graph-root'],
+        children: ['graph-base', 'graph-left'],
+        statuses: Array(4).fill('fulfilled'),
+    });
+});
+
+test('isolated loaders reuse their own built-ins and guard disposed operations synchronously', async ({ page }) => {
+    // Run every built-in factory through reuse and cross-loader conflict paths
+    await preparePage(page);
+    const result = await page.evaluate(async () => {
+        // Keep both registries alive while testing ownership
+        const { createLoader } = await import('/dist/index.min.js'),
+            owner = createLoader(),
+            other = createLoader(),
+            methods = ['registerComponent', 'registerDynamicLoader', 'registerErrorBoundary'],
+            reused = [],
+            conflicts = [],
+            disposed = [];
+        // Each factory needs a distinct registry name
+        for (const method of methods) {
+            const name = 'ownership-' + method.toLowerCase(),
+                constructor = await owner[method](name);
+            reused.push(constructor === (await owner[method](name)));
+            // Reject another owner even if it requests the same factory
+            try {
+                await other[method](name);
+            } catch (error) {
+                conflicts.push(error.code);
+            }
+        }
+        const definition = owner.define('pending-card', { template: '<p>First</p>' }),
+            duplicate = owner.define('PENDING-CARD', { template: '<p>Second</p>' });
+        await owner.start();
+        const registered = (await definition) === customElements.get('pending-card');
+        await owner.dispose({ clearPersistentCaches: false });
+        await other.dispose({ clearPersistentCaches: false });
+        // These calls must throw before a promise is returned
+        for (const method of [...methods, 'start', 'define', 'registerTemplates', 'getTemplateCacheInfo']) {
+            // Capture only synchronous exceptions
+            try {
+                owner[method]();
+            } catch (error) {
+                disposed.push(error.code);
+            }
+        }
+        return {
+            reused,
+            conflicts,
+            disposed,
+            registered,
+            shared: definition === duplicate,
+        };
+    });
+    expect(result).toEqual({
+        reused: Array(3).fill(true),
+        conflicts: Array(3).fill('ACL_TAG_OWNERSHIP_CONFLICT'),
+        disposed: Array(7).fill('ACL_LOADER_DISPOSED'),
+        registered: true,
+        shared: true,
+    });
+});
+
+test('cancellation during template module activation prevents a network request', async ({ page }) => {
+    // Cancel after the first validation but before the deferred loader can subscribe
+    await preparePage(page, '<template id="local-only">inline</template>');
+    const requests = [];
+    page.on('request', (request) => {
+        // Record both direct network activity and request module activation
+        if (/template-requests\.js|never-fetched\.html/.test(request.url())) requests.push(request.url());
+    });
+    await page.route('**/runtime/template-loader.js', async (route) => {
+        // Hold module evaluation until the caller has canceled
+        await page.evaluate(() => window.templateAbort.abort('superseded'));
+        await route.continue();
+    });
+    const result = await page.evaluate(async () => {
+        // Exercise inline resolution before triggering the remote loader
+        const { createLoader } = await import('/dist/index.js'),
+            loader = createLoader(),
+            inline = await loader.loadTemplate('#local-only');
+        window.templateAbort = new AbortController();
+        // Report structured cancellation without swallowing other failures
+        try {
+            await loader.loadTemplate('/never-fetched.html', undefined, { signal: window.templateAbort.signal });
+        } catch (error) {
+            return [inline.textContent, error.code, error.phase, error.cause];
+        } finally {
+            await loader.dispose({ clearPersistentCaches: false });
+        }
+    });
+    expect(result).toEqual(['inline', 'ACL_LOAD_CANCELED', 'template', 'superseded']);
+    expect(requests).toEqual([]);
+});

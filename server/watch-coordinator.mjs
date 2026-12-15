@@ -299,5 +299,3 @@ export const startProjectWatcher = // Run this operation
             },
         };
     };
-
-export default startProjectWatcher;

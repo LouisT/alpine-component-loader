@@ -1,13 +1,14 @@
 import AlpineComponentLoader, {
     ACLLoadError,
     createIndexedDBPersistenceAdapter,
+    createLoader,
     type ACLComponentOptions,
     type ACLInlineComponentDefinition,
     type ACLManifest,
     type ACLSkeletonManifest,
     type ACLProps,
 } from 'alpine-component-loader';
-import AutoAlpineComponentLoader, { startAutoLoader } from 'alpine-component-loader/auto';
+import AutoAlpineComponentLoader, * as auto from 'alpine-component-loader/auto';
 import CoreLoader, { ACLLoadError as CoreLoadError, type ACLComponentOptions as CoreOptions } from 'alpine-component-loader/core';
 import ACLDebugger, { createDiagnosticSnapshot } from 'alpine-component-loader/debugger';
 import connectACLDevServer, { reloadChangedTemplates } from 'alpine-component-loader/dev';
@@ -16,7 +17,7 @@ import loadPolyfills, { waitForWebComponents, type ACLPolyfillOptions } from 'al
 import ACLA11y, { auditAccessibility } from 'alpine-component-loader/a11y';
 import ACLA11yScanner, { mountAccessibilityScanner } from 'alpine-component-loader/a11y-scanner';
 import ACLTesting, { installFetchMock, mountComponent, recordACLEvents, waitForComponent } from 'alpine-component-loader/testing';
-import ACLSSR, { createSSRRenderer } from 'alpine-component-loader/ssr';
+import ACLSSR, { createSSRRenderer, sanitizeSSRHtml } from 'alpine-component-loader/ssr';
 import { generateModulePreloads, type ACLRuntimeCapability, defineConfig } from 'alpine-component-loader/project';
 import { startACLTestServer } from 'alpine-component-loader/testing/server';
 
@@ -71,7 +72,14 @@ void AlpineComponentLoader.start();
 const version: string = AlpineComponentLoader.version;
 const autoVersion: string = AutoAlpineComponentLoader.version;
 window.AlpineComponentLoaderConfig = { autoStart: false, observeTemplates: false, cacheNamespace: 'typed-auto' };
-void startAutoLoader();
+void auto.startAutoLoader();
+const autoOptions: auto.ACLComponentOptions = { autoStart: false };
+AutoAlpineComponentLoader.config(autoOptions);
+void (auto.ACLLoadError satisfies typeof ACLLoadError);
+void (auto.createIndexedDBPersistenceAdapter satisfies typeof createIndexedDBPersistenceAdapter);
+void createLoader().dispose();
+// @ts-expect-error Only the root entry provides the isolated loader factory.
+auto.createLoader();
 
 const manifest: ACLManifest = {
     version: 1,
@@ -145,6 +153,17 @@ void renderer.render('manifest-card', { props: { count: 1 }, slots: { default: '
 void renderer.renderMany([{ tagName: 'manifest-card', attributes: { lang: 'en' } }]);
 renderer.clearCache();
 void ACLSSR.createSSRRenderer({ manifest, root: '/project' });
+const fragment: string = sanitizeSSRHtml('<a href="/docs">Docs</a>');
+void sanitizeSSRHtml(
+    fragment,
+    {
+        urlPolicy(url, { element, attribute, section }) {
+            const link: string = `${element.toLowerCase()}[${attribute.toLowerCase()}]`;
+            return link === 'a[href]' && section === 'docs' && url === '/docs';
+        },
+    },
+    { section: 'docs' },
+);
 defineConfig({ watch: { debounce: 50, pollInterval: 0 } });
 void startACLTestServer({ watchFiles: true, watchDebounce: 50, watchPollInterval: 5000 });
 

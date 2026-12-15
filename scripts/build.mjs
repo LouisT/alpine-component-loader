@@ -20,7 +20,9 @@ const projectRoot = resolve(dirname(fileURLToPath(import.meta.url)), '..'),
 
 if (!packageVersion) throw new TypeError('package.json must contain a non-empty version string.');
 
-await prepareAlpineRuntime(projectRoot);
+const includeExamples = process.argv.includes('--examples');
+// Example preparation synchronizes the same pins before generating its assets
+if (!includeExamples) await prepareAlpineRuntime(projectRoot);
 
 // Recursively collect JavaScript source files in stable directory order
 const walk = async (directory) => {
@@ -104,3 +106,10 @@ process.stdout.write(
 );
 
 await generateModuleGraph(outputRoot, packageVersion);
+
+// Run example generators only after their distribution imports have been emitted
+if (includeExamples) {
+    await import('./prepare-example-assets.mjs');
+    const { prepareOfflineVariants } = await import('./prepare-offline-variants.mjs');
+    await prepareOfflineVariants(projectRoot);
+}
