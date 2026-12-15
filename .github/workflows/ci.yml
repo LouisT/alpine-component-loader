@@ -18,7 +18,7 @@ jobs:
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@v7.0.1
-      - uses: actions/setup-node@v7.0.0
+      - uses: actions/setup-node@v7.2.0
         with:
           node-version: 22
           cache: npm
@@ -41,7 +41,7 @@ jobs:
       - run: npm run check:reproducible
       - run: git diff --check
       - name: Upload built distribution
-        uses: actions/upload-artifact@v7.0.1
+        uses: actions/upload-artifact@v7.0.2
         with:
           name: dist
           path: |
@@ -54,7 +54,7 @@ jobs:
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@v7.0.1
-      - uses: actions/setup-node@v7.0.0
+      - uses: actions/setup-node@v7.2.0
         with:
           node-version: 22
           cache: npm
@@ -69,7 +69,7 @@ jobs:
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@v7.0.1
-      - uses: actions/setup-node@v7.0.0
+      - uses: actions/setup-node@v7.2.0
         with:
           node-version: 22
           cache: npm
@@ -88,7 +88,7 @@ jobs:
         node: [22, 24]
     steps:
       - uses: actions/checkout@v7.0.1
-      - uses: actions/setup-node@v7.0.0
+      - uses: actions/setup-node@v7.2.0
         with:
           node-version: ${{ matrix.node }}
           cache: npm
@@ -100,7 +100,7 @@ jobs:
       - run: npm run test:types
 
       # Install development tools on current Node before checking ESM loading on early Node 22.
-      - uses: actions/setup-node@v7.0.0
+      - uses: actions/setup-node@v7.2.0
         if: matrix.node == 22
         with:
           node-version: 22.3.0
@@ -117,7 +117,7 @@ jobs:
         browser: [firefox, webkit]
     steps:
       - uses: actions/checkout@v7.0.1
-      - uses: actions/setup-node@v7.0.0
+      - uses: actions/setup-node@v7.2.0
         with:
           node-version: 22
           cache: npm
@@ -145,7 +145,7 @@ jobs:
         with:
           fetch-depth: 0
 
-      - uses: actions/setup-node@v7.0.0
+      - uses: actions/setup-node@v7.2.0
         with:
           node-version: 22
 
@@ -181,7 +181,7 @@ jobs:
       - name: Archive the contents of _site
         if: steps.version_change.outputs.changed == 'true'
         id: site
-        uses: actions/upload-artifact@v7.0.1
+        uses: actions/upload-artifact@v7.0.2
         with:
           name: acl-site-${{ steps.version.outputs.tag }}
           path: _site/
