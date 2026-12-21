@@ -220,19 +220,19 @@
     "devDependencies": {
         "@alpinejs/csp": "3.17.6",
         "@axe-core/playwright": "4.14.1",
-        "@playwright/test": "1.66.0",
+        "@playwright/test": "1.66.1",
         "@types/node": "^26.6.12",
         "@webcomponents/webcomponentsjs": "2.8.1",
         "alpinejs-314": "npm:alpinejs@3.14.0",
         "alpinejs-pinned": "npm:alpinejs@3.17.6",
         "fast-check": "4.11.0",
-        "playwright": "1.66.0",
+        "playwright": "1.66.1",
         "prettier": "3.10.3",
-        "typescript": "7.0.2",
-        "vite": "8.4.3"
+        "typescript": "7.1.2",
+        "vite": "8.4.4"
     },
     "optionalDependencies": {
-        "@swc/core": "^1.16.30",
+        "@swc/core": "^1.16.31",
         "parse5": "^8.1.1"
     },
     "allowScripts": {
